@@ -14,7 +14,7 @@
 
 Данные пишутся в <библиотека>/projects/<проект>/live.json, приложение их читает.
 """
-bl_info = {'name': 'Notebook 3D', 'author': 'Notebook 3D', 'version': (1, 5, 0), 'blender': (4, 2, 0), 'location': '3D View → N-panel → Notebook', 'description': 'Connects to the Notebook 3D app: work time, renders, stats, frames', 'category': 'System'}
+bl_info = {'name': 'Notebook 3D', 'author': 'Notebook 3D', 'version': (1, 6, 0), 'blender': (4, 2, 0), 'location': '3D View → N-panel → Notebook', 'description': 'Connects to the Notebook 3D app: work time, renders, stats, frames', 'category': 'System'}
 import json
 import os
 import re
@@ -44,16 +44,25 @@ def _read_json(path, default=None):
 
 def _write_json(path, data):
     path = Path(path)
+    hidden = False
+    if os.name == 'nt':
+        import ctypes
+        a = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+        hidden = a not in (-1, 4294967295) and bool(a & 2) or (path.name in ('project.json', 'live.json') and bool((_read_json(CONFIG_FILE, {}) or {}).get('hide_service')))
     tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     for _ in range(10):
         try:
             os.replace(tmp, path)
-            return
+            break
         except PermissionError:
             time.sleep(0.03)
-    os.replace(tmp, path)
+    else:
+        os.replace(tmp, path)
+    if hidden:
+        k = ctypes.windll.kernel32
+        k.SetFileAttributesW(str(path), k.GetFileAttributesW(str(path)) | 2)
 
 def _norm(p):
     return os.path.normcase(os.path.abspath(p)) if p else ''

@@ -67,19 +67,48 @@ def read_json(path, default=None):
     return default
 
 
+HIDE_SERVICE = False  # из настроек: прятать служебные файлы проектов в проводнике
+SERVICE_FILES = ("project.json", "live.json")
+
+
+def is_hidden(path) -> bool:
+    if os.name != "nt":
+        return False
+    import ctypes
+    a = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+    return a not in (-1, 0xFFFFFFFF) and bool(a & 2)
+
+
+def set_hidden(path, on: bool) -> None:
+    if os.name != "nt":
+        return
+    import ctypes
+    k = ctypes.windll.kernel32
+    a = k.GetFileAttributesW(str(path))
+    if a in (-1, 0xFFFFFFFF):
+        return
+    new = (a | 2) if on else (a & ~2)
+    if new != a:
+        k.SetFileAttributesW(str(path), new)
+
+
 def write_json(path, data) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
+    hide = path.name in SERVICE_FILES and (HIDE_SERVICE or is_hidden(path))  # замена файла снимает «скрытый»
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     for _ in range(10):
         try:
             os.replace(tmp, path)
-            return
+            break
         except PermissionError:
             time.sleep(0.05)
-    os.replace(tmp, path)
+    else:
+        os.replace(tmp, path)
+    if hide:
+        set_hidden(path, True)
 
 
 def safe_name(name: str) -> str:

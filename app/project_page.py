@@ -822,6 +822,9 @@ class ProjectPage(QWidget):
         edit_st = btn("Изменить этапы", "edit", flat=True, icon_px=12)
         edit_st.clicked.connect(self._edit_stages)
         sh.addWidget(edit_st)
+        self.done_btn = btn("Готово!", "trophy", icon_px=13, tip="Проект закончен: перенести в «Завершённые»")
+        self.done_btn.clicked.connect(self._finish)
+        sh.addWidget(self.done_btn)
         v.addLayout(sh)
         self.stages_row = QHBoxLayout()
         self.stages_row.setSpacing(5)
@@ -1112,6 +1115,20 @@ class ProjectPage(QWidget):
             self.stages_row.addWidget(tile, 1)
         self.stage_label.setText("Готово, все этапы пройдены" if done_all
                                  else f"Этап {p.stage + 1} из {len(p.stages)} · {p.stage_name}")
+        self.done_btn.setVisible(p.status == "active")
+        last = p.stage >= len(p.stages) - 1  # на последнем этапе кнопка яркая
+        if self.done_btn.property("accent") != ("true" if last else None):
+            self.done_btn.setProperty("accent", "true" if last else None)
+            self.done_btn.setIcon(T.icon("trophy", 13, C["on_accent"] if last else C["soft"]))
+            self.done_btn.style().unpolish(self.done_btn)
+            self.done_btn.style().polish(self.done_btn)
+
+    def _finish(self):
+        p = self.project
+        if QMessageBox.question(self, "Готово!", f"Проект «{p.name}» закончен?\n\n"
+                                "Он переедет в «Завершённые». Вернуть в работу можно через меню ⋯.") \
+                == QMessageBox.StandardButton.Yes:
+            self._move("done")
 
     def _fill_notes(self):
         clear_layout(self.notes_grid)

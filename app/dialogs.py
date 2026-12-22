@@ -438,6 +438,9 @@ class SettingsDialog(BaseDialog):
         self.desktop = QCheckBox("Создавать папки проектов на рабочем столе")
         self.desktop.setChecked(bool(data.get("desktop_folders", True)))
         self.body.addWidget(self.desktop)
+        self.hide_files = QCheckBox("Скрывать служебные файлы в папках проектов (project.json, live.json)")
+        self.hide_files.setChecked(bool(data.get("hide_service", False)))
+        self.body.addWidget(self.hide_files)
         from .updater import VERSION
         upd = QHBoxLayout()
         self.updates = QCheckBox("Проверять обновления при запуске")
@@ -534,6 +537,6 @@ class SettingsDialog(BaseDialog):
         self.config.blender_exe = self.exe.text().strip()
         self.config.data.update(lang=self.lang.currentData(), tint=self.tint.currentData(),
                                 layout=self.layout_box.currentData(), desktop_folders=self.desktop.isChecked(),
-                                auto_update=self.updates.isChecked())
+                                auto_update=self.updates.isChecked(), hide_service=self.hide_files.isChecked())
         self.config.save()
         self.accept()

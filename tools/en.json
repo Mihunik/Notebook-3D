@@ -638,5 +638,9 @@
 "Не получилось проверить обновления.\n\n": "Could not check for updates.\n\n",
 "контрольная сумма не сошлась, файл удалён": "checksum mismatch, the file was deleted",
 "отменено": "cancelled",
-"файл больше, чем обещал GitHub": "the file is larger than GitHub reported"
+"файл больше, чем обещал GitHub": "the file is larger than GitHub reported",
+"Скрывать служебные файлы в папках проектов (project.json, live.json)": "Hide service files in project folders (project.json, live.json)",
+"Готово!": "Done!",
+"Проект закончен: перенести в «Завершённые»": "Project finished: move to «Completed»",
+"» закончен?\n\nОн переедет в «Завершённые». Вернуть в работу можно через меню ⋯.": "» finished?\n\nIt will move to «Completed». You can bring it back to work from the ⋯ menu."
 }

@@ -387,6 +387,9 @@ class SettingsDialog(BaseDialog):
         self.desktop = QCheckBox('Create project folders on the desktop')
         self.desktop.setChecked(bool(data.get('desktop_folders', True)))
         self.body.addWidget(self.desktop)
+        self.hide_files = QCheckBox('Hide service files in project folders (project.json, live.json)')
+        self.hide_files.setChecked(bool(data.get('hide_service', False)))
+        self.body.addWidget(self.hide_files)
         from .updater import VERSION
         upd = QHBoxLayout()
         self.updates = QCheckBox('Check for updates at startup')
@@ -478,6 +481,6 @@ class SettingsDialog(BaseDialog):
     def _try_accept(self):
         self.config.library = self.library.text().strip() or str(self.config.library)
         self.config.blender_exe = self.exe.text().strip()
-        self.config.data.update(lang=self.lang.currentData(), tint=self.tint.currentData(), layout=self.layout_box.currentData(), desktop_folders=self.desktop.isChecked(), auto_update=self.updates.isChecked())
+        self.config.data.update(lang=self.lang.currentData(), tint=self.tint.currentData(), layout=self.layout_box.currentData(), desktop_folders=self.desktop.isChecked(), auto_update=self.updates.isChecked(), hide_service=self.hide_files.isChecked())
         self.config.save()
         self.accept()

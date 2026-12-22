@@ -749,6 +749,9 @@ class ProjectPage(QWidget):
         edit_st = btn('Edit stages', 'edit', flat=True, icon_px=12)
         edit_st.clicked.connect(self._edit_stages)
         sh.addWidget(edit_st)
+        self.done_btn = btn('Done!', 'trophy', icon_px=13, tip='Project finished: move to «Completed»')
+        self.done_btn.clicked.connect(self._finish)
+        sh.addWidget(self.done_btn)
         v.addLayout(sh)
         self.stages_row = QHBoxLayout()
         self.stages_row.setSpacing(5)
@@ -1012,6 +1015,18 @@ class ProjectPage(QWidget):
             tile.clicked.connect(lambda i=i: self._set_stage(i))
             self.stages_row.addWidget(tile, 1)
         self.stage_label.setText('Done, all stages completed' if done_all else f'Stage {p.stage + 1} of {len(p.stages)} · {p.stage_name}')
+        self.done_btn.setVisible(p.status == 'active')
+        last = p.stage >= len(p.stages) - 1
+        if self.done_btn.property('accent') != ('true' if last else None):
+            self.done_btn.setProperty('accent', 'true' if last else None)
+            self.done_btn.setIcon(T.icon('trophy', 13, C['on_accent'] if last else C['soft']))
+            self.done_btn.style().unpolish(self.done_btn)
+            self.done_btn.style().polish(self.done_btn)
+
+    def _finish(self):
+        p = self.project
+        if QMessageBox.question(self, 'Done!', f'Project «{p.name}» finished?\n\nIt will move to «Completed». You can bring it back to work from the ⋯ menu.') == QMessageBox.StandardButton.Yes:
+            self._move('done')
 
     def _fill_notes(self):
         clear_layout(self.notes_grid)

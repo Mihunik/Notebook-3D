@@ -778,8 +778,15 @@ class MainWindow(QMainWindow):
                 self.restart()
 
     def _apply_config(self):
+        from . import storage as st
         self.library.new_layout = self.config.data.get('layout', 'storage')
         desktop_link.ENABLED = bool(self.config.data.get('desktop_folders', True))
+        hide = bool(self.config.data.get('hide_service', False))
+        if hide or st.HIDE_SERVICE:
+            st.HIDE_SERVICE = hide
+            for folder in (Path(self.config.library) / 'projects').glob('*'):
+                for name in st.SERVICE_FILES:
+                    st.set_hidden(folder / name, hide)
 
     def apply_layout(self, projects, mode):
         """Перенести рендеры и рефы проектов внутрь их папок или обратно в хранилище."""

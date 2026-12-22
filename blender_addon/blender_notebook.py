@@ -18,7 +18,7 @@
 bl_info = {
     "name": "Блокнот 3D",
     "author": "Блокнот 3D",
-    "version": (1, 5, 0),
+    "version": (1, 6, 0),
     "blender": (4, 2, 0),
     "location": "3D-вид → N-панель → Блокнот",
     "description": "Связь с приложением Блокнот 3D: время работы, рендер, статистика, кадры",
@@ -67,16 +67,26 @@ def _read_json(path, default=None):
 
 def _write_json(path, data):
     path = Path(path)
+    hidden = False
+    if os.name == "nt":  # если программа спрятала файл, после замены прячем обратно
+        import ctypes
+        a = ctypes.windll.kernel32.GetFileAttributesW(str(path))
+        hidden = a not in (-1, 0xFFFFFFFF) and bool(a & 2) or (
+            path.name in ("project.json", "live.json") and bool((_read_json(CONFIG_FILE, {}) or {}).get("hide_service")))
     tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     for _ in range(10):
         try:
             os.replace(tmp, path)
-            return
+            break
         except PermissionError:
             time.sleep(0.03)
-    os.replace(tmp, path)
+    else:
+        os.replace(tmp, path)
+    if hidden:
+        k = ctypes.windll.kernel32
+        k.SetFileAttributesW(str(path), k.GetFileAttributesW(str(path)) | 2)
 
 
 def _norm(p):
