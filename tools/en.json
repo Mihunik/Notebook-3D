@@ -621,5 +621,22 @@
 "Проект создан из Блендера": "Project created from Blender",
 "Нет текстур: ": "Missing textures: ",
 "   папка «": "   folder «",
-"», просто глянуть": "», just checking"
+"», просто глянуть": "», just checking",
+"Проверять обновления при запуске": "Check for updates at startup",
+"Проверить сейчас": "Check now",
+"Обновление": "Update",
+"Позже": "Later",
+"Скачиваю обновление…": "Downloading the update…",
+"Вышла версия ": "Version ",
+", у тебя ": " is out, you have ",
+"Обновить": "Update",
+"Открыть страницу": "Open page",
+"Пропустить эту версию": "Skip this version",
+"Обновления": "Updates",
+"Обновление не скачалось, ничего не поменялось.\n\n": "The update did not download, nothing was changed.\n\n",
+"У тебя последняя версия: ": "You have the latest version: ",
+"Не получилось проверить обновления.\n\n": "Could not check for updates.\n\n",
+"контрольная сумма не сошлась, файл удалён": "checksum mismatch, the file was deleted",
+"отменено": "cancelled",
+"файл больше, чем обещал GitHub": "the file is larger than GitHub reported"
 }

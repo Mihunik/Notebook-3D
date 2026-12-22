@@ -438,6 +438,17 @@ class SettingsDialog(BaseDialog):
         self.desktop = QCheckBox("Создавать папки проектов на рабочем столе")
         self.desktop.setChecked(bool(data.get("desktop_folders", True)))
         self.body.addWidget(self.desktop)
+        from .updater import VERSION
+        upd = QHBoxLayout()
+        self.updates = QCheckBox("Проверять обновления при запуске")
+        self.updates.setChecked(bool(data.get("auto_update", True)))
+        upd.addWidget(self.updates)
+        upd.addStretch(1)
+        upd.addWidget(lbl(f"Версия {VERSION}", C["muted"], 12))
+        ubtn = btn("Проверить сейчас", "link")
+        ubtn.clicked.connect(lambda: self.parent().check_updates(parent=self) if hasattr(self.parent(), "check_updates") else None)
+        upd.addWidget(ubtn)
+        self.body.addLayout(upd)
 
         sc = styled(QFrame(), "sc", f"background: {C['card2']}; border: 1px solid {C['border']}; border-radius: 8px;")
         sl = QHBoxLayout(sc)
@@ -522,6 +533,7 @@ class SettingsDialog(BaseDialog):
         self.config.library = self.library.text().strip() or str(self.config.library)
         self.config.blender_exe = self.exe.text().strip()
         self.config.data.update(lang=self.lang.currentData(), tint=self.tint.currentData(),
-                                layout=self.layout_box.currentData(), desktop_folders=self.desktop.isChecked())
+                                layout=self.layout_box.currentData(), desktop_folders=self.desktop.isChecked(),
+                                auto_update=self.updates.isChecked())
         self.config.save()
         self.accept()

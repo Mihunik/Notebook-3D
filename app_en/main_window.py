@@ -449,6 +449,7 @@ class MainWindow(QMainWindow):
         self.storage_page.changed.connect(lambda: (self.refresh(), self._update_storage_badge()))
         self.project_page.storage_requested.connect(self.show_storage)
         self._polls = 0
+        QTimer.singleShot(6000, self._auto_check_updates)
         self.sidebar.folder_changed.connect(self.show_folder)
         self.sidebar.tag_changed.connect(self._set_tag)
         self.sidebar.settings_clicked.connect(self.open_settings)
@@ -804,6 +805,73 @@ class MainWindow(QMainWindow):
         cmd = [sys.executable] + ([] if resources.FROZEN else [str(resources.SOURCE_ROOT / 'main.py')]) + ['--wait']
         subprocess.Popen(cmd, env={**os.environ, 'PYINSTALLER_RESET_ENVIRONMENT': '1'}, close_fds=True)
         self.quit()
+
+    def _auto_check_updates(self):
+        import time
+        from . import updater
+        d = self.config.data
+        if not updater.FROZEN or not d.get('auto_update', True) or time.time() - d.get('update_checked', 0) < updater.DAY:
+            return
+        d['update_checked'] = int(time.time())
+        self.config.save()
+        self.check_updates(quiet=True)
+
+    def check_updates(self, quiet=False, parent=None):
+        from . import updater
+        where = parent or self
+        self._checker = updater.Checker()
+        self._checker.found.connect(lambda info: self._offer_update(info, quiet, where))
+        if not quiet:
+            self._checker.nothing.connect(lambda: QMessageBox.information(where, 'Updates', f'You have the latest version: {updater.VERSION}.'))
+            self._checker.failed.connect(lambda e: QMessageBox.warning(where, 'Updates', f'Could not check for updates.\n\n{e}'))
+        self._checker.run()
+
+    def _offer_update(self, info, quiet, where):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        from . import updater
+        if quiet and info['version'] == self.config.data.get('skip_version'):
+            return
+        box = QMessageBox(where)
+        box.setWindowTitle('Update')
+        box.setText(f"Version {info['version']} is out, you have {updater.VERSION}.")
+        box.setInformativeText(info['notes'] or '')
+        can = updater.FROZEN and bool(info['url'])
+        go = box.addButton('Update' if can else 'Open page', QMessageBox.ButtonRole.AcceptRole)
+        skip = box.addButton('Skip this version', QMessageBox.ButtonRole.RejectRole) if quiet else None
+        box.addButton('Later', QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is skip:
+            self.config.data['skip_version'] = info['version']
+            self.config.save()
+        elif box.clickedButton() is go:
+            if can:
+                self._download_update(info, where)
+            else:
+                QDesktopServices.openUrl(QUrl(info['page']))
+
+    def _download_update(self, info, where):
+        from PySide6.QtWidgets import QProgressDialog
+        from . import updater
+        dlg = QProgressDialog('Downloading the update…', 'Cancel', 0, 100, where)
+        dlg.setWindowTitle('Update')
+        dlg.setMinimumDuration(0)
+        self._loader = updater.Downloader(info)
+        self._loader.progress.connect(dlg.setValue)
+        dlg.canceled.connect(lambda: setattr(self._loader, 'stop', True))
+
+        def done(path):
+            dlg.close()
+            updater.install(Path(path))
+            self.quit()
+
+        def failed(e):
+            dlg.close()
+            if not self._loader.stop:
+                QMessageBox.warning(where, 'Update', f'The update did not download, nothing was changed.\n\n{e}')
+        self._loader.done.connect(done)
+        self._loader.failed.connect(failed)
+        self._loader.run()
 
     def _switch_library(self):
         self.library = Library(self.config.library)
