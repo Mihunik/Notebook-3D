@@ -749,7 +749,7 @@ class ProjectPage(QWidget):
         edit_st = btn('Edit stages', 'edit', flat=True, icon_px=12)
         edit_st.clicked.connect(self._edit_stages)
         sh.addWidget(edit_st)
-        self.done_btn = btn('Done!', 'trophy', icon_px=13, tip='Project finished: move to «Completed»')
+        self.done_btn = btn('Finish project', 'trophy', icon_px=13, tip='Project finished: move to «Completed»')
         self.done_btn.clicked.connect(self._finish)
         sh.addWidget(self.done_btn)
         v.addLayout(sh)
@@ -1025,7 +1025,7 @@ class ProjectPage(QWidget):
 
     def _finish(self):
         p = self.project
-        if QMessageBox.question(self, 'Done!', f'Project «{p.name}» finished?\n\nIt will move to «Completed». You can bring it back to work from the ⋯ menu.') == QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, 'Finish project', f'Project «{p.name}» finished?\n\nIt will move to «Completed». You can bring it back to work from the ⋯ menu.') == QMessageBox.StandardButton.Yes:
             self._move('done')
 
     def _fill_notes(self):

@@ -21,7 +21,7 @@ from PySide6.QtCore import QObject, Signal
 
 from .storage import config_dir
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 REPO = "Mihunik/Notebook-3D"
 API = os.environ.get("BN_UPDATE_API") or f"https://api.github.com/repos/{REPO}/releases/latest"
 ASSET = "Bloknot-3D.exe"

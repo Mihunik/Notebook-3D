@@ -822,7 +822,7 @@ class ProjectPage(QWidget):
         edit_st = btn("Изменить этапы", "edit", flat=True, icon_px=12)
         edit_st.clicked.connect(self._edit_stages)
         sh.addWidget(edit_st)
-        self.done_btn = btn("Готово!", "trophy", icon_px=13, tip="Проект закончен: перенести в «Завершённые»")
+        self.done_btn = btn("Завершить проект", "trophy", icon_px=13, tip="Проект закончен: перенести в «Завершённые»")
         self.done_btn.clicked.connect(self._finish)
         sh.addWidget(self.done_btn)
         v.addLayout(sh)
@@ -1125,7 +1125,7 @@ class ProjectPage(QWidget):
 
     def _finish(self):
         p = self.project
-        if QMessageBox.question(self, "Готово!", f"Проект «{p.name}» закончен?\n\n"
+        if QMessageBox.question(self, "Завершить проект", f"Проект «{p.name}» закончен?\n\n"
                                 "Он переедет в «Завершённые». Вернуть в работу можно через меню ⋯.") \
                 == QMessageBox.StandardButton.Yes:
             self._move("done")
