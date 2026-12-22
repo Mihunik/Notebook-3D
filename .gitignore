@@ -1,0 +1,11 @@
+# сборка и готовые файлы: exe выкладывается в Releases, не в код
+*.exe
+*.zip
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+# временные файлы
+tools/missing.json
+*.log
