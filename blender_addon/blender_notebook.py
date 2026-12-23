@@ -18,7 +18,7 @@
 bl_info = {
     "name": "Блокнот 3D",
     "author": "Блокнот 3D",
-    "version": (1, 6, 0),
+    "version": (1, 7, 0),
     "blender": (4, 2, 0),
     "location": "3D-вид → N-панель → Блокнот",
     "description": "Связь с приложением Блокнот 3D: время работы, рендер, статистика, кадры",
@@ -381,8 +381,10 @@ IN_PROJECT = {FINAL_DIR: "Renders", TEST_DIR: "Prerenders", FRAMES_DIR: "Frames"
 
 def _storage(kind):
     """<библиотека>/storage/<Готовые рендеры|Временные кадры|Пробные рендеры>/<папка проекта>"""
-    if project_data().get("layout") == "project":  # всё внутри папки проекта
-        d = _state["project"] / IN_PROJECT[kind]
+    data = project_data()
+    if data.get("layout") in ("project", "blend"):  # всё внутри папки проекта или рядом с .blend (папку выбирает программа)
+        base = data.get("files_dir") if data["layout"] == "blend" else ""
+        d = (Path(base) if base and os.path.isdir(base) else _state["project"]) / IN_PROJECT[kind]
     else:
         d = library_root() / "storage" / kind / _state["project"].name
     d.mkdir(parents=True, exist_ok=True)
@@ -636,7 +638,8 @@ class BN_OT_create(bpy.types.Operator):
             folder = root / f"{safe} ({n})"
             n += 1
         layout = (_read_json(CONFIG_FILE, {}) or {}).get("layout", "storage")
-        for sub in ("photos", "Ref", "Texture", "Prerenders", "Renders") if layout == "project" else ("photos", "refs"):
+        subs = {"project": ("photos", "Ref", "Texture", "Prerenders", "Renders"), "blend": ("photos",)}
+        for sub in subs.get(layout, ("photos", "refs")):
             (folder / sub).mkdir(parents=True, exist_ok=True)
         now = datetime.now().isoformat(timespec="seconds")
         _write_json(folder / "project.json", {

@@ -1656,16 +1656,23 @@ class ProjectPage(QWidget):
             else:
                 m.addAction(T.icon("folder_add", 14), "Создать папку на рабочем столе", self._make_desktop)
         m.addAction(T.icon("folder_open", 14), "Открыть папку проекта", lambda: open_path(p.folder))
-        m.addAction(T.icon("folder", 14), "Вернуть рендеры в общее хранилище…" if p.in_project
-                    else "Хранить рендеры внутри папки проекта…", self._toggle_layout)
+        for mode, title in (("storage", "Вернуть рендеры в общее хранилище…"),
+                            ("project", "Хранить рендеры внутри папки проекта…"),
+                            ("blend", "Хранить рендеры рядом с .blend…")):
+            if mode != p.layout:
+                m.addAction(T.icon("folder", 14), title, lambda k=mode: self._change_layout(k))
         m.addAction(T.icon("delete", 14, C["danger"]), "Удалить проект…", lambda: self.trash_requested.emit(p))
         m.exec(self.more_btn.mapToGlobal(self.more_btn.rect().bottomLeft()))
 
-    def _toggle_layout(self):
+    def _change_layout(self, mode):
         p = self.project
-        mode = "storage" if p.in_project else "project"
-        text = ("Рендеры и рефы переедут в папку проекта: Ref, Texture, Prerenders, Renders."
-                if mode == "project" else "Рендеры и кадры переедут обратно в общее Хранилище.")
+        text = {"project": "Рендеры и рефы переедут в папку проекта: Ref, Texture, Prerenders, Renders.",
+                "storage": "Рендеры и кадры переедут обратно в общее Хранилище.",
+                "blend": "Рендеры и рефы переедут в папку, где лежит твой .blend: Ref, Texture, Prerenders, Renders."}[mode]
+        if mode == "blend" and not p.blend_exists():
+            text += "\n\nФайл .blend пока не привязан, поэтому сначала они будут в папке проекта, а потом переедут к нему сами."
+        if p.files_base != p.folder:
+            text += f"\n\nПереедет всё, что сейчас лежит в папках Ref, Prerenders, Renders и Frames здесь:\n{p.files_base}"
         if QMessageBox.question(self, "Где хранить файлы", text + "\n\nФайл .blend останется там, где лежит. Если картинки "
                                 "из рефов уже стоят в сцене, Блендер может попросить указать их заново.\n\nПеренести?") \
                 != QMessageBox.StandardButton.Yes:
@@ -1734,7 +1741,7 @@ class ProjectPage(QWidget):
                                 "Сам файл никуда не денется, он останется на своём месте. Просто Блокнот перестанет "
                                 "считать по нему время и собирать рендеры."
                                 + ("\n\nПапка проекта с рабочего стола тоже уберётся. Рендеры и кадры останутся "
-                                   "в Хранилище." if desk is not None else "")
+                                   "на своём месте." if desk is not None else "")
                                 + "\n\nПривязать обратно можно в любой момент.") \
                 != QMessageBox.StandardButton.Yes:
             return

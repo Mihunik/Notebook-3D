@@ -1,6 +1,7 @@
 """Главное окно: боковая панель, сетка проектов, трей, запуск Блендера."""
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 
@@ -484,6 +485,7 @@ class MainWindow(QMainWindow):
         self.storage_page.changed.connect(lambda: (self.refresh(), self._update_storage_badge()))
         self.project_page.storage_requested.connect(self.show_storage)
         self._polls = 0
+        self._follow_failed = {}
         QTimer.singleShot(6000, self._auto_check_updates)
 
         self.sidebar.folder_changed.connect(self.show_folder)
@@ -655,16 +657,29 @@ class MainWindow(QMainWindow):
             self.tray.showMessage("Поехали! 🚀", f"«{project.name}» теперь в работе."
                                   + (f"\nПапка на рабочем столе: {desk.name}" if desk else ""), T.app_icon(), 5000)
 
+    def _follow_blend(self, p) -> bool:
+        """Раскладка «Рядом с .blend-файлом»: папки идут за привязанным файлом."""
+        if p.layout != "blend" or time.monotonic() - self._follow_failed.get(p.id, -1e9) < 30:
+            return False
+        try:
+            base = self.library.blend_base(p)
+            return base is not None and p.follow_blend(base)
+        except OSError as e:
+            self._follow_failed[p.id] = time.monotonic()
+            print("[Блокнот 3D] папки рядом с .blend:", e)
+            return False
+
     def _sync_desktop(self):
         """Папки проектов на рабочем столе: создать для проектов в работе с .blend, переименовать за проектом."""
         page = self.project_page
         for p in self.projects:
             if page.project is p and page.save_timer.isActive():
                 continue
+            followed = self._follow_blend(p)
             try:
-                changed = desktop_link.sync(p)
+                changed = desktop_link.sync(p) or followed
             except OSError:
-                changed = False
+                changed = followed
             try:
                 changed = folder_icon.sync(p) or changed  # иконка папки из обложки
             except OSError:
@@ -711,7 +726,9 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, "Удалить проект",
                                 f"Убрать «{project.name}» в корзину библиотеки?\n\n"
                                 f"Папка проекта переедет в «{self.library.root / '_корзина'}», "
-                                f"оттуда её можно вернуть. Сам .blend-файл, если он лежит не в папке проекта, не трогаем.") \
+                                f"оттуда её можно вернуть. Сам .blend-файл, если он лежит не в папке проекта, не трогаем."
+                                + ("\nРендеры и рефы рядом с ним тоже останутся на месте."
+                                   if project.files_base != project.folder else "")) \
                 != QMessageBox.StandardButton.Yes:
             return
         self.project_page.project = None
@@ -844,6 +861,11 @@ class MainWindow(QMainWindow):
     def _apply_config(self):
         from . import storage as st
         self.library.new_layout = self.config.data.get("layout", "storage")
+        from PySide6.QtCore import QStandardPaths as Q
+        L = Q.StandardLocation
+        places = [Q.writableLocation(x) for x in (L.DesktopLocation, L.DocumentsLocation, L.DownloadLocation,
+                                                  L.PicturesLocation, L.MoviesLocation, L.HomeLocation)]
+        self.library.common_dirs = {st.norm_path(os.path.realpath(x)) for x in [*places, desktop_link.desktop_dir()] if x}
         desktop_link.ENABLED = bool(self.config.data.get("desktop_folders", True))
         hide = bool(self.config.data.get("hide_service", False))
         if hide or st.HIDE_SERVICE:  # включили или выключили: пройтись по всем проектам
@@ -853,15 +875,17 @@ class MainWindow(QMainWindow):
                     st.set_hidden(folder / name, hide)
 
     def apply_layout(self, projects, mode):
-        """Перенести рендеры и рефы проектов внутрь их папок или обратно в хранилище."""
+        """Перенести рендеры и рефы проектов внутрь их папок, к .blend или обратно в хранилище."""
+        notes = {"project": "Рендеры теперь внутри папки проекта", "blend": "Рендеры теперь рядом с .blend-файлом",
+                 "storage": "Рендеры теперь в общем хранилище"}
         errors = []
         self.project_page._flush()
         for p in projects:
             if p.layout == mode:
                 continue
             try:
-                p.set_layout(mode)
-                p.log("Рендеры теперь внутри папки проекта" if mode == "project" else "Рендеры теперь в общем хранилище")
+                p.set_layout(mode, self.library.blend_base(p) if mode == "blend" else None)
+                p.log(notes[mode])
                 p.save()
             except OSError as e:
                 errors.append(f"{p.name}: {e}")

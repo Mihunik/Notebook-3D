@@ -1522,14 +1522,19 @@ class ProjectPage(QWidget):
             else:
                 m.addAction(T.icon('folder_add', 14), 'Create a folder on the desktop', self._make_desktop)
         m.addAction(T.icon('folder_open', 14), 'Open project folder', lambda: open_path(p.folder))
-        m.addAction(T.icon('folder', 14), 'Move renders back to the shared storage…' if p.in_project else 'Keep renders inside the project folder…', self._toggle_layout)
+        for mode, title in (('storage', 'Move renders back to the shared storage…'), ('project', 'Keep renders inside the project folder…'), ('blend', 'Keep renders next to the .blend…')):
+            if mode != p.layout:
+                m.addAction(T.icon('folder', 14), title, lambda k=mode: self._change_layout(k))
         m.addAction(T.icon('delete', 14, C['danger']), 'Delete project…', lambda: self.trash_requested.emit(p))
         m.exec(self.more_btn.mapToGlobal(self.more_btn.rect().bottomLeft()))
 
-    def _toggle_layout(self):
+    def _change_layout(self, mode):
         p = self.project
-        mode = 'storage' if p.in_project else 'project'
-        text = 'Renders and refs will move into the project folder: Ref, Texture, Prerenders, Renders.' if mode == 'project' else 'Renders and frames will move back to the shared Storage.'
+        text = {'project': 'Renders and refs will move into the project folder: Ref, Texture, Prerenders, Renders.', 'storage': 'Renders and frames will move back to the shared Storage.', 'blend': 'Renders and refs will move to the folder with your .blend: Ref, Texture, Prerenders, Renders.'}[mode]
+        if mode == 'blend' and (not p.blend_exists()):
+            text += '\n\nNo .blend is linked yet, so for now they will be in the project folder and move next to the file on their own later.'
+        if p.files_base != p.folder:
+            text += f'\n\nEverything now in the Ref, Prerenders, Renders and Frames folders here will move:\n{p.files_base}'
         if QMessageBox.question(self, 'Where to keep files', text + '\n\nThe .blend file stays where it is. If ref images are already in the scene, Blender may ask you to locate them again.\n\nMove?') != QMessageBox.StandardButton.Yes:
             return
         self.window().apply_layout([p], mode)
@@ -1589,7 +1594,7 @@ class ProjectPage(QWidget):
         p = self.project
         name = p.blend_path.replace('\\', '/').split('/')[-1]
         desk = desktop_link.current(p)
-        if QMessageBox.question(self, 'Unlink .blend', f'Unlink «{name}» from the project «{p.name}»?\n\nThe file itself stays where it is. Notebook just stops tracking its time and collecting its renders.' + ('\n\nThe project folder on the desktop will be removed too. Renders and frames stay in Storage.' if desk is not None else '') + '\n\nYou can link it back at any time.') != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, 'Unlink .blend', f'Unlink «{name}» from the project «{p.name}»?\n\nThe file itself stays where it is. Notebook just stops tracking its time and collecting its renders.' + ('\n\nThe project folder on the desktop will be removed too. Renders and frames will stay where they are.' if desk is not None else '') + '\n\nYou can link it back at any time.') != QMessageBox.StandardButton.Yes:
             return
         p.data['blend_path'] = ''
         p.log(f'File unlinked {name}', 'info')

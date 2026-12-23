@@ -379,8 +379,8 @@ class SettingsDialog(BaseDialog):
         data = config.data
         self.lang = combo(0, 0, 'Язык · Language', [('Русский', 'ru'), ('English', 'en')], data.get('lang', LANG))
         self.tint = combo(0, 1, 'App color', [('Green', 'green'), ('Teal', 'teal'), ('Blue', 'blue'), ('Purple', 'purple'), ('Pink', 'pink'), ('Orange', 'orange'), ('Grey', 'grey')], data.get('tint', 'green'))
-        self.layout_box = combo(1, 0, 'Where new projects keep renders and refs', [('In the shared storage', 'storage'), ('Inside the project folder', 'project')], data.get('layout', 'storage'))
-        self.layout_box.setToolTip('Inside the project folder: Ref, Texture, Prerenders, Renders and the .blend itself')
+        self.layout_box = combo(1, 0, 'Where new projects keep renders and refs', [('In the shared storage', 'storage'), ('Inside the project folder', 'project'), ('Next to the .blend file', 'blend')], data.get('layout', 'storage'))
+        self.layout_box.setToolTip('Inside the project folder: Ref, Texture, Prerenders, Renders and the .blend itself\nNext to the .blend file: the same folders where your .blend is')
         self.layout_all = QCheckBox('Convert existing projects too')
         look.addWidget(self.layout_all, 1, 1, Qt.AlignmentFlag.AlignBottom)
         self.body.addLayout(look)

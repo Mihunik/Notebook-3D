@@ -37,8 +37,9 @@ def _targets(project) -> list[tuple[str, Path]]:
 def _our_links(folder: Path, project) -> list[Path]:
     """Ссылки в папке на столе, которые ведут в нашу библиотеку (в том числе с названиями на другом языке)."""
     root = _norm(project.library_root)
+    want = {_norm(t) for _n, t in _targets(project)}
     try:
-        return [c for c in folder.iterdir() if _is_link(c) and str(_link_target(c)).startswith(str(root))]
+        return [c for c in folder.iterdir() if _is_link(c) and (_link_target(c).startswith(str(root)) or _link_target(c) in want)]
     except OSError:
         return []
 

@@ -34,7 +34,7 @@ FRAMES_DIR = "Временные кадры"   # кадры анимации д�
 TEST_DIR = "Пробные рендеры"     # рендеры «просто глянуть» на ранних этапах (текстуры, свет…), по папкам этапов  # keep
 
 
-# Второй вариант раскладки: всё внутри папки проекта (layout = "project")
+# Другие раскладки: всё внутри папки проекта (layout = "project") или рядом с .blend (layout = "blend")
 IN_PROJECT = {"final": "Renders", "test": "Prerenders", "frames": "Frames", "refs": "Ref", "texture": "Texture"}
 
 
@@ -281,32 +281,49 @@ class Project:
 
     @property
     def layout(self) -> str:
-        """"storage" — рендеры в общем хранилище, "project" — внутри папки проекта (Ref, Texture, Prerenders, Renders)."""
-        return "project" if self.data.get("layout") == "project" else "storage"
+        """"storage" — рендеры в общем хранилище, "project" — внутри папки проекта (Ref, Texture, Prerenders, Renders),
+        "blend" — такие же папки рядом с привязанным .blend (пока файла нет — внутри папки проекта)."""
+        mode = self.data.get("layout")
+        return mode if mode in ("project", "blend") else "storage"
 
     @property
     def in_project(self) -> bool:
-        return self.layout == "project"
+        """У проекта свои папки рендеров, а не общее хранилище."""
+        return self.layout != "storage"
+
+    @property
+    def files_base(self) -> Path:
+        """Где лежат Ref, Texture, Prerenders, Renders. Если папка рядом с .blend недоступна — папка проекта."""
+        where = self.data.get("files_dir") if self.layout == "blend" else ""
+        return Path(where) if where and os.path.isdir(where) else self.folder
 
     def make_layout_dirs(self):
-        if self.in_project:
+        if self.layout == "project" or (self.layout == "blend" and self.data.get("files_dir") is not None):
             for key in ("refs", "texture", "test", "final"):
-                self.sub(IN_PROJECT[key])
+                (self.files_base / IN_PROJECT[key]).mkdir(parents=True, exist_ok=True)
 
-    def set_layout(self, mode: str):
-        """Сменить раскладку и перенести файлы. При ошибке всё возвращается на место, OSError летит наверх."""
-        if mode == self.layout:
-            return
+    def _paths(self) -> list[Path]:
+        return [self.final_path, self.test_path, self.frames_path, self.refs_path]
+
+    def _own_paths(self) -> list[Path]:
+        return [self.folder / IN_PROJECT[k] for k in ("final", "test", "frames", "refs")]
+
+    def _relocate(self, old: list[Path], mode: str, base: str | None):
+        """Записать новую раскладку и перенести файлы из папок old. При ошибке всё возвращается на место."""
         if self.render_state().get("active"):
             raise OSError("Сейчас идёт рендер. Дождись конца и попробуй ещё раз.")
-        names = ("final_path", "test_path", "frames_path", "refs_path")
         cover = self.data.get("cover")
         cover = self.folder / cover if cover else None
-        was, old = self.layout, [getattr(self, n) for n in names]
-        self.data["layout"] = mode
-        pairs = list(zip(old, [getattr(self, n) for n in names]))
+        was = {k: self.data[k] for k in ("layout", "files_dir") if k in self.data}
         moved = []
         try:
+            if base:
+                Path(base).mkdir(parents=True, exist_ok=True)
+            self.data["layout"] = mode
+            self.data.pop("files_dir", None)
+            if mode == "blend" and base is not None:
+                self.data["files_dir"] = base
+            pairs = [(a, b) for a, b in zip(old, self._paths()) if norm_path(str(a)) != norm_path(str(b))]
             for a, b in pairs:
                 if not a.is_dir():
                     continue
@@ -319,7 +336,9 @@ class Project:
             for src, dst in reversed(moved):
                 src.parent.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(dst), str(src))
-            self.data["layout"] = was
+            for k in ("layout", "files_dir"):
+                self.data.pop(k, None)
+            self.data.update(was)
             raise
         for a, b in pairs:
             try:
@@ -329,31 +348,62 @@ class Project:
             if cover is not None and a in cover.parents:
                 new = b / cover.relative_to(a)
                 self.data["cover"] = str(new.relative_to(self.folder) if self.folder in new.parents else new)
+        if self.files_base != self.folder:
+            try:
+                (self.folder / IN_PROJECT["texture"]).rmdir()  # только пустую
+            except OSError:
+                pass
         self.make_layout_dirs()
+
+    def set_layout(self, mode: str, base: str | None = None):
+        """Сменить раскладку и перенести файлы. При ошибке всё возвращается на место, OSError летит наверх.
+        base — для "blend": папка рядом с .blend, "" — папка проекта, None — .blend ещё нет."""
+        if mode == self.layout:
+            return
+        where = self.data.get("files_dir")
+        if where and not os.path.isdir(where) and not os.path.exists(Path(where).anchor):
+            raise OSError(f"Диск с рендерами сейчас не подключён: {where}")
+        self._relocate(self._paths(), mode, base)
+
+    def follow_blend(self, base: str) -> bool:
+        """Раскладка "blend": держать папки рядом с текущим .blend. True, если что-то поменялось.
+        Переносим только то, что лежит в самой папке проекта. Из папки рядом с прежним .blend ничего не забираем:
+        там могут быть и чужие файлы."""
+        if self.layout != "blend" or self.render_state().get("active"):
+            return False
+        cur = self.data.get("files_dir")
+        same = cur is not None and (norm_path(cur) if cur else "") == (norm_path(base) if base else "")
+        own = self._own_paths()
+        if same and (not base or not any(d.is_dir() and any(d.iterdir()) for d in own)):
+            return False
+        self._relocate(own, "blend", base)
+        if not same and cur:
+            self.log(f"Новые рендеры будут рядом с новым .blend, старые остались в {cur}")
+        return True
 
     @property
     def refs_path(self) -> Path:
-        return self.folder / (IN_PROJECT["refs"] if self.in_project else "refs")
+        return self.files_base / IN_PROJECT["refs"] if self.in_project else self.folder / "refs"
 
     @property
     def final_path(self) -> Path:
         """Готовые рендеры проекта: <библиотека>/storage/Готовые рендеры/<проект>."""
         if self.in_project:
-            return self.folder / IN_PROJECT["final"]
+            return self.files_base / IN_PROJECT["final"]
         return self.library_root / STORAGE_DIR / FINAL_DIR / self.folder.name
 
     @property
     def frames_path(self) -> Path:
         """Временные кадры анимации: <библиотека>/storage/Временные кадры/<проект>."""
         if self.in_project:
-            return self.folder / IN_PROJECT["frames"]
+            return self.files_base / IN_PROJECT["frames"]
         return self.library_root / STORAGE_DIR / FRAMES_DIR / self.folder.name
 
     @property
     def test_path(self) -> Path:
         """Пробные рендеры: <библиотека>/storage/Пробные рендеры/<проект>/<этап>/."""
         if self.in_project:
-            return self.folder / IN_PROJECT["test"]
+            return self.files_base / IN_PROJECT["test"]
         return self.library_root / STORAGE_DIR / TEST_DIR / self.folder.name
 
     @property
@@ -414,7 +464,8 @@ class Project:
 
     @property
     def refs_dir(self) -> Path:
-        return self.sub(self.refs_path.name)
+        self.refs_path.mkdir(parents=True, exist_ok=True)
+        return self.refs_path
 
     @staticmethod
     def _files(folder: Path, exts, recursive=False) -> list[Path]:
@@ -426,7 +477,7 @@ class Project:
     def render_files(self) -> list[Path]:
         """Готовые рендеры (плюс старая папка renders внутри проекта, если там что-то лежит)."""
         files = self._files(self.final_path, RENDER_EXT, recursive=True)
-        if not self.in_project:
+        if norm_path(str(self.final_path)) != norm_path(str(self.folder / "renders")):
             files += self._files(self.folder / "renders", RENDER_EXT, recursive=True)
         return sorted(files, key=lambda p: str(p).lower())
 
@@ -529,6 +580,27 @@ class Library:
         self.projects_dir.mkdir(parents=True, exist_ok=True)
         self._cache: dict[str, Project] = {}
         self.new_layout = "storage"  # раскладка для новых проектов (из настроек)
+        self.common_dirs: set[str] = set()  # рабочий стол, «Документы»…: прямо в них папки не раскладываем
+
+    def blend_base(self, p: Project) -> str | None:
+        """Где держать папки проекта для раскладки "blend": папка .blend, "" — папка проекта, None — файла нет."""
+        if not p.blend_exists():
+            return None
+        def real(x):
+            return norm_path(os.path.realpath(x))
+        d = Path(p.blend_path).parent
+        here, home = real(d), real(p.folder)
+        if here == home or here.startswith(home + os.sep):
+            return ""
+        own = d / f"{p.folder.name} Files"
+        cur = p.data.get("files_dir")
+        if cur and os.path.isdir(cur) and norm_path(cur) in (norm_path(str(d)), norm_path(str(own))):
+            return cur
+        taken = any(q is not p and here in (real(q.folder), real(q.files_base)) for q in self._cache.values())
+        # общая папка (стол, корень диска) или рядом уже живёт другой проект: своя подпапка, чтобы не перемешать файлы
+        if taken or here in self.common_dirs or d.parent == d:
+            return str(own)
+        return str(d)
 
     def inside(self, kind: str) -> list[tuple[Project, Path]]:
         """Папки рендеров, которые лежат внутри проектов: [(проект, папка)]."""
@@ -580,8 +652,9 @@ class Library:
         final, frames, test = project.final_path, project.frames_path, project.test_path
         shutil.move(str(project.folder), str(dest))
         # рендеры проекта из хранилища едут вместе с ним, чтобы не висели без хозяина
+        # (папки рядом с .blend не трогаем: они остаются с файлом)
         for src, name in ((final, FINAL_DIR), (frames, FRAMES_DIR), (test, TEST_DIR)):
-            if src.is_dir():
+            if not project.in_project and src.is_dir():
                 try:
                     if any(src.iterdir()):
                         shutil.move(str(src), str(dest / name))

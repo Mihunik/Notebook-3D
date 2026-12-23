@@ -14,7 +14,7 @@
 
 Данные пишутся в <библиотека>/projects/<проект>/live.json, приложение их читает.
 """
-bl_info = {'name': 'Notebook 3D', 'author': 'Notebook 3D', 'version': (1, 6, 0), 'blender': (4, 2, 0), 'location': '3D View → N-panel → Notebook', 'description': 'Connects to the Notebook 3D app: work time, renders, stats, frames', 'category': 'System'}
+bl_info = {'name': 'Notebook 3D', 'author': 'Notebook 3D', 'version': (1, 7, 0), 'blender': (4, 2, 0), 'location': '3D View → N-panel → Notebook', 'description': 'Connects to the Notebook 3D app: work time, renders, stats, frames', 'category': 'System'}
 import json
 import os
 import re
@@ -307,8 +307,10 @@ IN_PROJECT = {FINAL_DIR: 'Renders', TEST_DIR: 'Prerenders', FRAMES_DIR: 'Frames'
 
 def _storage(kind):
     """<библиотека>/storage/<Готовые рендеры|Временные кадры|Пробные рендеры>/<папка проекта>"""
-    if project_data().get('layout') == 'project':
-        d = _state['project'] / IN_PROJECT[kind]
+    data = project_data()
+    if data.get('layout') in ('project', 'blend'):
+        base = data.get('files_dir') if data['layout'] == 'blend' else ''
+        d = (Path(base) if base and os.path.isdir(base) else _state['project']) / IN_PROJECT[kind]
     else:
         d = library_root() / 'storage' / kind / _state['project'].name
     d.mkdir(parents=True, exist_ok=True)
@@ -529,7 +531,8 @@ class BN_OT_create(bpy.types.Operator):
             folder = root / f'{safe} ({n})'
             n += 1
         layout = (_read_json(CONFIG_FILE, {}) or {}).get('layout', 'storage')
-        for sub in ('photos', 'Ref', 'Texture', 'Prerenders', 'Renders') if layout == 'project' else ('photos', 'refs'):
+        subs = {'project': ('photos', 'Ref', 'Texture', 'Prerenders', 'Renders'), 'blend': ('photos',)}
+        for sub in subs.get(layout, ('photos', 'refs')):
             (folder / sub).mkdir(parents=True, exist_ok=True)
         now = datetime.now().isoformat(timespec='seconds')
         _write_json(folder / 'project.json', {'format': 1, 'id': uuid.uuid4().hex[:12], 'name': name, 'status': 'active', 'stage': 0, 'stages': list(DEFAULT_STAGES), 'tags': [], 'deadline': '', 'blend_path': bpy.data.filepath, 'cover': '', 'idea': {'logline': '', 'description': '', 'moods': [], 'goal': '', 'refs': []}, 'notes': [], 'tasks': [], 'layout': layout, 'activity': [{'ts': now, 'text': 'Project created from Blender', 'kind': 'info'}], 'created': now, 'updated': now})

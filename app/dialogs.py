@@ -430,8 +430,10 @@ class SettingsDialog(BaseDialog):
             ("Розовый", "pink"), ("Оранжевый", "orange"), ("Серый", "grey")], data.get("tint", "green"))
         self.layout_box = combo(1, 0, "Где хранить рендеры и рефы новых проектов", [
             ("В общем хранилище", "storage"),
-            ("Внутри папки проекта", "project")], data.get("layout", "storage"))
-        self.layout_box.setToolTip("Внутри папки проекта: Ref, Texture, Prerenders, Renders и сам .blend")
+            ("Внутри папки проекта", "project"),
+            ("Рядом с .blend-файлом", "blend")], data.get("layout", "storage"))
+        self.layout_box.setToolTip("Внутри папки проекта: Ref, Texture, Prerenders, Renders и сам .blend\n"
+                                   "Рядом с .blend-файлом: те же папки там, где лежит твой .blend")
         self.layout_all = QCheckBox("Переделать и уже созданные проекты")
         look.addWidget(self.layout_all, 1, 1, Qt.AlignmentFlag.AlignBottom)
         self.body.addLayout(look)
