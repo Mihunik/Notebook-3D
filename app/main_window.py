@@ -19,12 +19,14 @@ from .storage import FRAMES_DIR, STATUS_TITLES, Library, safe_name
 from .storage_page import StoragePage
 from .dashboard import Dashboard
 from .imports import cover_from_mime
-from . import desktop_link, folder_icon
+from . import desktop_link, folder_icon, links
+from .big_projects import BigDialog, BigPage, LinkDialog
 from .widgets import (C, Bar, ClickFrame, Cover, FlowLayout, Segments, StartButton, WeekChart, btn, chip, cover_hub,
                       fmt_ago,
                       fmt_duration, fmt_size, ico, lbl, plural, project_cover, styled)
 
-FOLDER_ICONS = {"active": "work", "done": "done", "idea": "bulb", "storage": "storage", "home": "home"}
+FOLDER_ICONS = {"active": "work", "done": "done", "idea": "bulb", "storage": "storage", "home": "home",
+                "big": "shapes"}
 
 
 # ------------------------------------------------------------------ боковая панель
@@ -103,6 +105,11 @@ class Sidebar(QFrame):
             fb.clicked.connect(lambda k=key: self.folder_changed.emit(k))
             self.folders[key] = fb
             v.addWidget(fb)
+        big = FolderButton("big", "Большие проекты")
+        big.setToolTip("Связанные проекты: персонаж, фон и сцена, где всё вместе")
+        big.clicked.connect(lambda: self.folder_changed.emit("big"))
+        self.folders["big"] = big
+        v.addWidget(big)
         v.addSpacing(10)
         v.addWidget(lbl("Файлы", C["dim"], 11))
         fb = FolderButton("storage", "Хранилище")
@@ -140,7 +147,7 @@ class Sidebar(QFrame):
 
     def update_data(self, projects, tags, week):
         for k, fb in self.folders.items():
-            if k not in ("storage", "home"):
+            if k not in ("storage", "home", "big"):
                 fb.set_count(sum(1 for p in projects if p.status == k))
         if [self.tags_flow.itemAt(i).widget().property("tag") for i in range(self.tags_flow.count())] != tags \
                 or getattr(self, "_drawn_tag", None) != self.active_tag:
@@ -469,10 +476,13 @@ class MainWindow(QMainWindow):
         self.grid_page = GridPage()
         self.project_page = ProjectPage()
         self.storage_page = StoragePage(self.library, self.blender_exe)
+        self.big_page = BigPage(self._big_card)
         self.dashboard = Dashboard()
         self.stack.addWidget(self.dashboard)
         self.stack.addWidget(self.grid_page)
         self._from_home = False
+        self._from_big = False
+        self._trail = []  # проекты, из которых перешли по связи: «Назад» возвращает к ним
         self.dashboard.open_project.connect(lambda p: self.open_project(p, from_home=True))
         self.dashboard.launch.connect(self.launch)
         self.dashboard.new_project.connect(lambda: self.new_project("active"))
@@ -482,6 +492,13 @@ class MainWindow(QMainWindow):
         cover_hub.dropped.connect(self._cover_dropped)
         self.stack.addWidget(self.project_page)
         self.stack.addWidget(self.storage_page)
+        self.stack.addWidget(self.big_page)
+        self.big_page.new_clicked.connect(self.make_big)
+        self.big_page.add_clicked.connect(self.link_dialog)
+        self.project_page.all_projects = lambda: self.projects
+        self.project_page.link_requested.connect(self.link_dialog)
+        self.project_page.linked_opened.connect(self.open_linked)
+        self.project_page.unlink_requested.connect(self.unlink)
         self.storage_page.changed.connect(lambda: (self.refresh(), self._update_storage_badge()))
         self.project_page.storage_requested.connect(self.show_storage)
         self._polls = 0
@@ -536,6 +553,10 @@ class MainWindow(QMainWindow):
             self.tag = None
             self.sidebar.active_tag = None
         self.sidebar.update_data(projects, tags, self.library.week(projects))
+        big = links.groups(projects)
+        self.sidebar.folders["big"].set_count(len(big))
+        if self.stack.currentWidget() is self.big_page:
+            self.big_page.set_groups(big)
         q = self.grid_page.search.text().strip().lower()
         shown = [p for p in projects if p.status == self.status
                  and (not self.tag or self.tag in (p.data.get("tags") or []))
@@ -600,6 +621,11 @@ class MainWindow(QMainWindow):
             self.stack.setCurrentWidget(self.storage_page)
             self.storage_page.reload()
             return
+        if key == "big":
+            self.sidebar.set_folder(key)
+            self.stack.setCurrentWidget(self.big_page)
+            self.refresh(rescan=False)
+            return
         self.status = key
         self.sidebar.set_folder(key)
         self.stack.setCurrentWidget(self.grid_page)
@@ -613,15 +639,63 @@ class MainWindow(QMainWindow):
 
     def _set_tag(self, tag):
         self.tag = tag
+        if self.stack.currentWidget() is self.big_page:
+            self.sidebar.set_folder(self.status)
         self.stack.setCurrentWidget(self.grid_page)
         self.refresh(rescan=False)
 
-    def open_project(self, project, from_home=False):
-        self._from_home = from_home
+    def open_project(self, project, from_home=False, from_big=False):
+        self._from_home, self._from_big = from_home, from_big
+        self._trail.clear()
         self.project_page.load(project)
-        if from_home:
-            self.project_page.back_btn.setText("Главная")
+        self._set_back_title()
         self.stack.setCurrentWidget(self.project_page)
+
+    def _set_back_title(self):
+        """Куда ведёт кнопка «Назад», если не в папку самого проекта."""
+        title = self._trail[-1].name if self._trail else "Главная" if self._from_home \
+            else "Большие проекты" if self._from_big else None
+        if title:
+            self.project_page.back_btn.setText(title.replace("&", "&&"))
+
+    def open_linked(self, project):
+        """Перейти из проекта в связанный; «Назад» вернёт обратно."""
+        cur = self.project_page.project
+        if cur is not None:
+            self._trail.append(cur)
+        self.project_page.load(project)
+        self._set_back_title()
+
+    # ---- большие проекты ----
+    def _big_card(self, p):
+        card = ProjectCard(p)
+        card.clicked.connect(lambda: self.open_project(card.project, from_big=True))
+        card.launch.connect(self.launch)
+        card.start.connect(self.start_idea)
+        return card
+
+    def link_dialog(self, project):
+        self.project_page._flush()
+        d = LinkDialog(self, project, self.projects)
+        if d.exec():
+            for other in d.chosen():
+                links.link(project, other, d.kind())
+            self._after_project_change(project)
+
+    def unlink(self, project, other):
+        self.project_page._flush()
+        links.unlink(project, other)
+        self._after_project_change(project)
+
+    def make_big(self):
+        d = BigDialog(self, self.projects)
+        if not d.exec():
+            return
+        main = d.main() or self.library.create(d.name.text().strip(), "active")
+        for p in d.chosen():
+            links.link(main, p, links.PARTS)
+        self.refresh()
+        self.open_project(main, from_big=True)
 
     def _cover_dropped(self, project, mime):
         """Картинку кинули на карточку проекта на «Главной» или в папке."""
@@ -647,8 +721,7 @@ class MainWindow(QMainWindow):
             self.status = "active"
             self.sidebar.set_folder("active")
             page.load(project)
-            if self._from_home:
-                page.back_btn.setText("Главная")
+            self._set_back_title()
         elif show:
             self.show_folder("active")
             self.grid_page.flash(project.id)
@@ -691,10 +764,21 @@ class MainWindow(QMainWindow):
 
     def back(self):
         self.project_page._flush()
+        while self._trail:
+            prev = self._trail.pop()
+            if prev in self.projects:
+                self.project_page.load(prev)
+                self._set_back_title()
+                return
         if self._from_home:
             self._from_home = False
             self.refresh()
             self.show_folder("home")
+            return
+        if self._from_big:
+            self._from_big = False
+            self.refresh()
+            self.show_folder("big")
             return
         p = self.project_page.project
         if p is not None:

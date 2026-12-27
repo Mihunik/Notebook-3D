@@ -14,8 +14,9 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QF
                                QLineEdit, QMenu, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea,
                                QSizePolicy, QToolTip, QVBoxLayout, QWidget)
 
-from . import desktop_link
+from . import desktop_link, links
 from . import theme as T
+from .big_projects import LinksCard
 from .dialogs import DeadlineDialog, IdeaDialog, ListDialog
 from .link_preview import LinkTextEdit, YouTubeCard, youtube_links
 from .imports import (apply_cover, copy_mime as _copy_mime, cover_from_clipboard, cover_from_mime, has_images,
@@ -662,6 +663,9 @@ class ProjectPage(QWidget):
     trash_requested = Signal(object)
     storage_requested = Signal(object)  # путь, который открыть в хранилище
     start_requested = Signal(object)    # идею — в работу
+    link_requested = Signal(object)     # связать этот проект с другими
+    linked_opened = Signal(object)      # перейти в связанный проект
+    unlink_requested = Signal(object, object)
     changed = Signal()
 
     def __init__(self, parent=None):
@@ -669,6 +673,7 @@ class ProjectPage(QWidget):
         self.project = None
         self._data_ref = None
         self._sig = None
+        self.all_projects = list  # главное окно подставит свой список проектов
         self.save_timer = QTimer(self)
         self.save_timer.setSingleShot(True)
         self.save_timer.setInterval(600)
@@ -796,6 +801,14 @@ class ProjectPage(QWidget):
         self.hints.action.connect(self._hint_action)
         self.hints.dismiss.connect(self._hint_dismiss)
         v.addWidget(self.hints)
+
+        # связанные проекты
+        self.links_card = LinksCard()
+        self.links_card.link_clicked.connect(lambda: self.link_requested.emit(self.project))
+        self.links_card.open_clicked.connect(self.linked_opened)
+        self.links_card.launch_clicked.connect(self.launch_requested)
+        self.links_card.unlink_clicked.connect(lambda q: self.unlink_requested.emit(self.project, q))
+        v.addWidget(self.links_card)
 
         # рендер сейчас
         self.render_box = styled(QFrame(), "render", f"background: #1e2a12; border: 1px solid #3a4a1a; border-radius: 10px;")
@@ -985,6 +998,7 @@ class ProjectPage(QWidget):
             self.render_all()
             return
         self._data_ref = p.data
+        self.links_card.set_items(links.linked(p, self.all_projects()))
         self.ring.set_value(p.progress())
         has_blend = p.blend_exists()
         self.open_btn.setText("Открыть в Блендере" if has_blend else "Привязать .blend")
@@ -1644,6 +1658,7 @@ class ProjectPage(QWidget):
                     self._pick_blend)
         if p.blend_path:
             m.addAction(T.icon("close", 14), "Отвязать .blend", self._unlink_blend)
+        m.addAction(T.icon("shapes", 14), "Связать с другим проектом…", lambda: self.link_requested.emit(p))
         m.addSeparator()
         for key, title in STATUS_TITLES.items():
             if key != p.status:
