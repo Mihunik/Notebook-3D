@@ -751,7 +751,7 @@ class MainWindow(QMainWindow):
             self.create_blend(p, launch_after=False)
 
     def trash(self, project):
-        if QMessageBox.question(self, 'Delete project', f"Move «{project.name}» to the library trash?\n\nThe project folder will move to «{self.library.root / '_корзина'}», you can restore it from there. The .blend file itself is not touched if it is outside the project folder." + ('\nRenders and refs next to it will stay in place too.' if project.files_base != project.folder else '')) != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, 'Delete project', f"Move «{project.name}» to the library trash?\n\nThe project folder will move to «{self.library.root / '_корзина'}», you can restore it from there. The .blend file itself is not touched if it is outside the project folder." + ('\nRenders and refs next to it will stay in place too.' if project.files_base != project.folder else '') + ('\nRenders in your own render folder stay in place too.' if project.final_path != project.layout_path('final') else '')) != QMessageBox.StandardButton.Yes:
             return
         self.project_page.project = None
         try:
@@ -875,7 +875,10 @@ class MainWindow(QMainWindow):
 
     def _apply_config(self):
         from . import storage as st
-        self.library.new_layout = self.config.data.get('layout', 'storage')
+        d = self.config.data
+        self.library.new_layout = d.get('layout', 'storage')
+        st.OUTSIDE = d.get('renders_folder', '') if d.get('renders_outside') else ''
+        st.OUTSIDE_SEEN = list(d.get('renders_seen') or [])
         from PySide6.QtCore import QStandardPaths as Q
         L = Q.StandardLocation
         places = [Q.writableLocation(x) for x in (L.DesktopLocation, L.DocumentsLocation, L.DownloadLocation, L.PicturesLocation, L.MoviesLocation, L.HomeLocation)]

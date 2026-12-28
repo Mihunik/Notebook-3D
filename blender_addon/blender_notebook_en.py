@@ -10,11 +10,12 @@
       с этапа «Рендер» (или галочка «Финальный рендер» в панели):
         кадр F12 и видео → storage/Готовые рендеры/<проект>/
         кадры анимации   → storage/Временные кадры/<проект>/<сцена_дата>/ (потом собираешь видео и удаляешь);
+    (если в программе включена своя папка для рендеров, всё идёт в <папка>/<проект>/Renders|Prerenders|Frames);
   * панель «Блокнот» в 3D-виде (клавиша N): привязать файл к проекту или создать новый проект.
 
 Данные пишутся в <библиотека>/projects/<проект>/live.json, приложение их читает.
 """
-bl_info = {'name': 'Notebook 3D', 'author': 'Notebook 3D', 'version': (1, 7, 0), 'blender': (4, 2, 0), 'location': '3D View → N-panel → Notebook', 'description': 'Connects to the Notebook 3D app: work time, renders, stats, frames', 'category': 'System'}
+bl_info = {'name': 'Notebook 3D', 'author': 'Notebook 3D', 'version': (1, 8, 0), 'blender': (4, 2, 0), 'location': '3D View → N-panel → Notebook', 'description': 'Connects to the Notebook 3D app: work time, renders, stats, frames', 'category': 'System'}
 import json
 import os
 import re
@@ -305,8 +306,22 @@ FRAMES_DIR = 'Временные кадры'
 TEST_DIR = 'Пробные рендеры'
 IN_PROJECT = {FINAL_DIR: 'Renders', TEST_DIR: 'Prerenders', FRAMES_DIR: 'Frames'}
 
+def outside_dir():
+    """Папка из настройки «Сохранять рендеры в своей папке, а не в программе». Пусто, если выключено или папки нет."""
+    cfg = _read_json(CONFIG_FILE, {}) or {}
+    out = cfg.get('renders_folder') if cfg.get('renders_outside') else ''
+    return out if out and os.path.isdir(out) else ''
+
 def _storage(kind):
     """<библиотека>/storage/<Готовые рендеры|Временные кадры|Пробные рендеры>/<папка проекта>"""
+    out = outside_dir()
+    if out:
+        d = Path(out) / _state['project'].name / IN_PROJECT[kind]
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            return d
+        except OSError as e:
+            print('[Блокнот 3D] своя папка для рендеров недоступна, сохраняю в программу:', e)
     data = project_data()
     if data.get('layout') in ('project', 'blend'):
         base = data.get('files_dir') if data['layout'] == 'blend' else ''
@@ -609,6 +624,9 @@ class BN_PT_panel(bpy.types.Panel):
             rbox.label(text='Render goes to final', icon='RENDER_RESULT')
             rbox.label(text='   frame and video → "Final renders"')
             rbox.label(text='   animation → "Temporary frames"')
+        out = outside_dir()
+        if out:
+            rbox.label(text=f'   to your folder: {out}')
         rbox.prop(context.scene, 'bn_final_render')
         row = lay.row(align=True)
         row.operator('blender_notebook.refresh', icon='FILE_REFRESH')

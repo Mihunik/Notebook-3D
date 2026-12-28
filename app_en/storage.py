@@ -56,6 +56,16 @@ def read_json(path, default=None):
         except (json.JSONDecodeError, OSError):
             time.sleep(0.05)
     return default
+OUTSIDE = ''
+OUTSIDE_SEEN: list[str] = []
+_outside_ok = {'path': '', 'ok': False, 'at': -1000000000.0}
+
+def outside_dir() -> str:
+    """Папка для рендеров из настроек. Пусто, если выключено или папки сейчас нет (диск не подключён)."""
+    c = _outside_ok
+    if c['path'] != OUTSIDE or time.monotonic() - c['at'] > 5:
+        c.update(path=OUTSIDE, ok=bool(OUTSIDE) and os.path.isdir(OUTSIDE), at=time.monotonic())
+    return OUTSIDE if c['ok'] else ''
 HIDE_SERVICE = False
 SERVICE_FILES = ('project.json', 'live.json')
 
@@ -143,6 +153,88 @@ class Config:
 def new_project_data(name: str, status: str='active') -> dict:
     return {'format': 1, 'id': uuid.uuid4().hex[:12], 'name': name, 'status': status, 'stage': 0, 'stages': list(DEFAULT_STAGES), 'tags': [], 'deadline': '', 'blend_path': '', 'cover': '', 'idea': {'logline': '', 'description': '', 'moods': [], 'goal': '', 'refs': []}, 'notes': [], 'tasks': [], 'activity': [], 'created': now_iso(), 'updated': now_iso()}
 
+class FileList(list):
+    """Пути файлов по алфавиту и заодно то, что иначе пришлось бы спрашивать у каждого файла отдельно."""
+
+    def __init__(self, items=()):
+        """items: [(путь, размер, время изменения)]"""
+        items = sorted(items, key=lambda x: x[0].lower())
+        super().__init__((Path(x[0]) for x in items))
+        self.times = [x[2] for x in items]
+        self.size = sum((x[1] for x in items))
+        self.sizes = [x[1] for x in items]
+        self.newest = max(self.times, default=0)
+        self.folders = len({os.path.dirname(x[0]) for x in items})
+
+    def items(self):
+        return [(str(p), s, t) for p, s, t in zip(self, self.sizes, self.times)]
+
+    def by_time(self) -> list[Path]:
+        """Свежие первыми."""
+        return [self[i] for i in sorted(range(len(self)), key=self.times.__getitem__, reverse=True)]
+
+class _Tree:
+    """Файлы папки со всеми подпапками. Кадров бывают десятки тысяч, поэтому перечитываем папку, только если
+    в ней что-то появилось или пропало (у папки меняется время), и изредка на случай перезаписанных файлов."""
+    cache: dict[str, '_Tree'] = {}
+
+    def __init__(self, root: str):
+        start = time.monotonic()
+        self.items, self.dirs, self.lists = ([], {}, {})
+        stack = [root]
+        while stack:
+            d = stack.pop()
+            try:
+                self.dirs[d] = os.stat(d).st_mtime_ns
+                with os.scandir(d) as it:
+                    for e in it:
+                        if e.name == TRASH_NAME:
+                            continue
+                        try:
+                            if e.is_dir(follow_symlinks=False):
+                                stack.append(e.path)
+                            elif e.is_file():
+                                st = e.stat()
+                                self.items.append((e.path, st.st_size, st.st_mtime))
+                        except OSError:
+                            pass
+            except OSError:
+                self.dirs.setdefault(d, None)
+        self.newest = max((x[2] for x in self.items), default=0)
+        self.checked = time.monotonic()
+        self.cost = self.checked - start
+
+    def fresh(self) -> bool:
+        writing = abs(time.time() - self.newest) < 20
+        if time.monotonic() - self.checked > max(2 if writing else 10, self.cost * 50):
+            return False
+        for d, m in self.dirs.items():
+            try:
+                if os.stat(d).st_mtime_ns != m:
+                    return False
+            except OSError:
+                if m is not None:
+                    return False
+        return True
+
+    def files(self, exts) -> FileList:
+        key = frozenset(exts)
+        if key not in self.lists:
+            self.lists[key] = FileList((x for x in self.items if os.path.splitext(x[0])[1].lower() in key))
+        return self.lists[key]
+
+    @classmethod
+    def get(cls, folder: Path) -> '_Tree':
+        root = str(folder)
+        old = cls.cache.get(root)
+        if old is not None and old.fresh():
+            return old
+        new = cls(root)
+        if old is not None and old.items == new.items:
+            new.lists = old.lists
+        cls.cache[root] = new
+        return new
+
 class Project:
     FILE = 'project.json'
     LIVE = 'live.json'
@@ -153,6 +245,7 @@ class Project:
         self._mtime = 0.0
         self._live: dict = {}
         self._live_mtime = -1.0
+        self._joined = {}
         self.reload()
 
     def reload(self):
@@ -256,11 +349,11 @@ class Project:
 
     def make_layout_dirs(self):
         if self.layout == 'project' or (self.layout == 'blend' and self.data.get('files_dir') is not None):
-            for key in ('refs', 'texture', 'test', 'final'):
+            for key in ('refs', 'texture') if outside_dir() else ('refs', 'texture', 'test', 'final'):
                 (self.files_base / IN_PROJECT[key]).mkdir(parents=True, exist_ok=True)
 
     def _paths(self) -> list[Path]:
-        return [self.final_path, self.test_path, self.frames_path, self.refs_path]
+        return [self.layout_path('final'), self.layout_path('test'), self.layout_path('frames'), self.refs_path]
 
     def _own_paths(self) -> list[Path]:
         return [self.folder / IN_PROJECT[k] for k in ('final', 'test', 'frames', 'refs')]
@@ -342,26 +435,41 @@ class Project:
     def refs_path(self) -> Path:
         return self.files_base / IN_PROJECT['refs'] if self.in_project else self.folder / 'refs'
 
+    def layout_path(self, kind: str) -> Path:
+        """Папка рендеров по раскладке проекта. Обычно <библиотека>/storage/<Готовые рендеры…>/<проект>."""
+        if self.in_project:
+            return self.files_base / IN_PROJECT[kind]
+        return self.library_root / STORAGE_DIR / {'final': FINAL_DIR, 'test': TEST_DIR, 'frames': FRAMES_DIR}[kind] / self.folder.name
+
+    def _render_path(self, kind: str) -> Path:
+        """Куда идут новые рендеры: своя папка из настроек, а если её нет, то по раскладке."""
+        out = outside_dir()
+        return Path(out) / self.folder.name / IN_PROJECT[kind] if out else self.layout_path(kind)
+
+    def places(self, kind: str) -> list[Path]:
+        """Все папки, где могут лежать рендеры проекта: первая для новых, в остальных то, что осталось с прошлых настроек."""
+        found = [self._render_path(kind), self.layout_path(kind)]
+        found += [Path(base) / self.folder.name / IN_PROJECT[kind] for base in OUTSIDE_SEEN]
+        return list({norm_path(str(d)): d for d in reversed(found)}.values())[::-1]
+
+    def own_places(self, kind: str) -> list[Path]:
+        """places без общего хранилища: внутри проекта, рядом с .blend, в своей папке для рендеров."""
+        return self.places(kind) if self.in_project else [d for d in self.places(kind) if d != self.layout_path(kind)]
+
     @property
     def final_path(self) -> Path:
-        """Готовые рендеры проекта: <библиотека>/storage/Готовые рендеры/<проект>."""
-        if self.in_project:
-            return self.files_base / IN_PROJECT['final']
-        return self.library_root / STORAGE_DIR / FINAL_DIR / self.folder.name
+        """Готовые рендеры проекта."""
+        return self._render_path('final')
 
     @property
     def frames_path(self) -> Path:
-        """Временные кадры анимации: <библиотека>/storage/Временные кадры/<проект>."""
-        if self.in_project:
-            return self.files_base / IN_PROJECT['frames']
-        return self.library_root / STORAGE_DIR / FRAMES_DIR / self.folder.name
+        """Временные кадры анимации."""
+        return self._render_path('frames')
 
     @property
     def test_path(self) -> Path:
-        """Пробные рендеры: <библиотека>/storage/Пробные рендеры/<проект>/<этап>/."""
-        if self.in_project:
-            return self.files_base / IN_PROJECT['test']
-        return self.library_root / STORAGE_DIR / TEST_DIR / self.folder.name
+        """Пробные рендеры: <папка>/<этап>/."""
+        return self._render_path('test')
 
     @property
     def test_dir(self) -> Path:
@@ -370,8 +478,7 @@ class Project:
 
     def test_files(self) -> list[Path]:
         """Пробные рендеры, свежие первыми."""
-        files = self._files(self.test_path, RENDER_EXT, recursive=True)
-        return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
+        return self._join('test', self.places('test'), RENDER_EXT).by_time()
 
     def renders_are_test(self) -> bool:
         """Сейчас рендеры пойдут в пробные (ранний этап)."""
@@ -425,21 +532,39 @@ class Project:
         return self.refs_path
 
     @staticmethod
-    def _files(folder: Path, exts, recursive=False) -> list[Path]:
+    def _files(folder: Path, exts) -> list[Path]:
         if not folder.is_dir():
             return []
-        it = folder.rglob('*') if recursive else folder.iterdir()
-        return [p for p in it if p.is_file() and p.suffix.lower() in exts and (TRASH_NAME not in p.parts)]
+        return [p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in exts and (TRASH_NAME not in p.parts)]
 
-    def render_files(self) -> list[Path]:
+    @staticmethod
+    def _tree_files(folder: Path, exts) -> FileList:
+        """Файлы папки со всеми подпапками, по алфавиту. Список общий, менять его нельзя."""
+        if TRASH_NAME in folder.parts:
+            return FileList()
+        return _Tree.get(folder).files(exts)
+
+    def render_files(self) -> FileList:
         """Готовые рендеры (плюс старая папка renders внутри проекта, если там что-то лежит)."""
-        files = self._files(self.final_path, RENDER_EXT, recursive=True)
-        if norm_path(str(self.final_path)) != norm_path(str(self.folder / 'renders')):
-            files += self._files(self.folder / 'renders', RENDER_EXT, recursive=True)
-        return sorted(files, key=lambda p: str(p).lower())
+        return self._join('final', self._final_places(), RENDER_EXT)
 
-    def frame_files(self) -> list[Path]:
-        return sorted(self._files(self.frames_path, RENDER_EXT - VIDEO_EXT, recursive=True), key=lambda p: str(p).lower())
+    def _final_places(self) -> list[Path]:
+        old = self.folder / 'renders'
+        places = self.places('final')
+        return places if norm_path(str(old)) in {norm_path(str(d)) for d in places} else [*places, old]
+
+    def _join(self, key: str, folders: list[Path], exts) -> FileList:
+        """Один список из нескольких папок."""
+        parts = [f for f in (self._tree_files(d, exts) for d in folders) if f]
+        if len(parts) < 2:
+            return parts[0] if parts else FileList()
+        was = self._joined.get(key)
+        if was is None or len(was[0]) != len(parts) or any((a is not b for a, b in zip(was[0], parts))):
+            was = self._joined[key] = (parts, FileList((x for part in parts for x in part.items())))
+        return was[1]
+
+    def frame_files(self) -> FileList:
+        return self._join('frames', self.places('frames'), RENDER_EXT - VIDEO_EXT)
 
     def photos(self) -> list[Path]:
         return sorted(self._files(self.folder / 'photos', QT_IMAGE_EXT), key=lambda p: p.stat().st_mtime)
@@ -451,10 +576,10 @@ class Project:
         cover = self.data.get('cover')
         if cover and (self.folder / cover).is_file():
             return self.folder / cover
-        for folder in (self.final_path, self.folder / 'renders', self.frames_path, self.test_path):
-            renders = self._files(folder, QT_IMAGE_EXT, recursive=True)
+        for folder in (*self._final_places(), *self.places('frames'), *self.places('test')):
+            renders = self._tree_files(folder, QT_IMAGE_EXT)
             if renders:
-                return max(renders, key=lambda p: p.stat().st_mtime)
+                return renders[renders.times.index(renders.newest)]
         photos = self.photos()
         return photos[-1] if photos else None
 
@@ -555,13 +680,15 @@ class Library:
         return str(d)
 
     def inside(self, kind: str) -> list[tuple[Project, Path]]:
-        """Папки рендеров, которые лежат внутри проектов: [(проект, папка)]."""
-        attr = {'final': 'final_path', 'test': 'test_path', 'frames': 'frames_path'}.get(kind)
+        """Папки рендеров, которые лежат не в общем хранилище: [(проект, папка)]."""
         out = []
-        for p in self._cache.values() if attr else ():
-            d = getattr(p, attr)
-            if p.in_project and d.is_dir() and any(d.iterdir()):
-                out.append((p, d))
+        for p in self._cache.values() if kind in ('final', 'test', 'frames') else ():
+            for d in p.own_places(kind):
+                try:
+                    if d.is_dir() and any(d.iterdir()):
+                        out.append((p, d))
+                except OSError:
+                    pass
         return sorted(out, key=lambda x: x[0].name.lower())
 
     def scan(self) -> list[Project]:
@@ -601,7 +728,7 @@ class Library:
         trash.mkdir(exist_ok=True)
         stamp = datetime.now().strftime('%Y-%m-%d %H-%M')
         dest = unique_path(trash, f'{project.folder.name} {stamp}')
-        final, frames, test = (project.final_path, project.frames_path, project.test_path)
+        final, frames, test = (project.layout_path(k) for k in ('final', 'frames', 'test'))
         shutil.move(str(project.folder), str(dest))
         for src, name in ((final, FINAL_DIR), (frames, FRAMES_DIR), (test, TEST_DIR)):
             if not project.in_project and src.is_dir():

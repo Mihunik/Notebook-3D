@@ -1,12 +1,13 @@
 """Диалоги: идея проекта, новый проект, настройки, мелкие правки."""
 from __future__ import annotations
 
+import os
 from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QDate, QProcess, Qt
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QDateEdit, QDialog, QFileDialog, QFrame,
-                               QHBoxLayout, QLineEdit, QPlainTextEdit, QPushButton, QRadioButton,
+                               QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QRadioButton,
                                QScrollArea, QVBoxLayout, QWidget)
 
 from . import blender
@@ -437,6 +438,26 @@ class SettingsDialog(BaseDialog):
         self.layout_all = QCheckBox("Переделать и уже созданные проекты")
         look.addWidget(self.layout_all, 1, 1, Qt.AlignmentFlag.AlignBottom)
         self.body.addLayout(look)
+        self.outside = QCheckBox("Сохранять рендеры в своей папке, а не в программе")
+        self.outside.setChecked(bool(data.get("renders_outside") and data.get("renders_folder")))
+        self.body.addWidget(self.outside)
+        self.out_box = QWidget()
+        ol = QVBoxLayout(self.out_box)
+        ol.setContentsMargins(24, 0, 0, 0)
+        ol.setSpacing(4)
+        out_row = QHBoxLayout()
+        self.out_dir = QLineEdit(data.get("renders_folder", ""))
+        self.out_dir.setReadOnly(True)
+        out_row.addWidget(self.out_dir)
+        b4 = btn("Выбрать…")
+        b4.clicked.connect(self._pick_outside)
+        out_row.addWidget(b4)
+        ol.addLayout(out_row)
+        self.out_note = lbl("", C["muted"], 12, wrap=True)
+        ol.addWidget(self.out_note)
+        self.body.addWidget(self.out_box)
+        self.outside.toggled.connect(self._outside_toggled)
+        self._update_outside()
         self.desktop = QCheckBox("Создавать папки проектов на рабочем столе")
         self.desktop.setChecked(bool(data.get("desktop_folders", True)))
         self.body.addWidget(self.desktop)
@@ -479,6 +500,39 @@ class SettingsDialog(BaseDialog):
         except Exception as e:
             self.shortcut_status.setText(f"Не получилось: {e}")
             self.shortcut_status.setStyleSheet(f"color: {C['danger']}; font-size: 12px;")
+
+    def _outside_toggled(self, on):
+        if on and not self.out_dir.text() and not self._pick_outside():
+            self.outside.setChecked(False)
+        self._update_outside()
+
+    def _pick_outside(self) -> bool:
+        from .storage import norm_path
+        d = QFileDialog.getExistingDirectory(self, "Куда сохранять рендеры", self.out_dir.text() or str(Path.home()))
+        if not d:
+            return False
+        lib = norm_path(self.library.text())
+        if norm_path(d) == lib or norm_path(d).startswith(lib + os.sep):
+            QMessageBox.information(self, "Папка для рендеров", "Эта папка внутри самой программы. Выбери другую, "
+                                    "например на другом диске или в «Видео».")
+            return False
+        self.out_dir.setText(str(Path(d)))
+        self._update_outside()
+        return True
+
+    def _update_outside(self):
+        from .library_move import is_onedrive
+        d = self.out_dir.text()
+        self.out_box.setVisible(self.outside.isChecked())
+        text, color = ("Для каждого проекта тут появится папка с его именем: Renders, Prerenders и Frames. "
+                       "Рендеры, которые уже есть, останутся где лежат."), C["muted"]
+        if d and not Path(d).is_dir():
+            text, color = ("⚠ Папка сейчас не найдена (может, диск не подключён). Пока её нет, рендеры идут в программу."), \
+                C["warn_icon"]
+        elif d and is_onedrive(d):
+            text, color = "⚠ Папка лежит в OneDrive: рендеры будут закачиваться в облако и съедать там место.", C["warn_icon"]
+        self.out_note.setText(text)
+        self.out_note.setStyleSheet(f"color: {color}; font-size: 12px;")
 
     def _pick_library(self):
         d = QFileDialog.getExistingDirectory(self, "Открыть другую библиотеку (проекты не переносятся)", self.library.text())
@@ -540,5 +594,10 @@ class SettingsDialog(BaseDialog):
         self.config.data.update(lang=self.lang.currentData(), tint=self.tint.currentData(),
                                 layout=self.layout_box.currentData(), desktop_folders=self.desktop.isChecked(),
                                 auto_update=self.updates.isChecked(), hide_service=self.hide_files.isChecked())
+        out = self.out_dir.text()
+        seen = [x for x in self.config.data.get("renders_seen") or [] if x != out]
+        self.config.data.update(renders_outside=self.outside.isChecked() and bool(out), renders_folder=out)
+        if self.outside.isChecked() and out:
+            self.config.data["renders_seen"] = [*seen, out]
         self.config.save()
         self.accept()

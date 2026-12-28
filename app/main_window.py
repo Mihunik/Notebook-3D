@@ -812,7 +812,9 @@ class MainWindow(QMainWindow):
                                 f"Папка проекта переедет в «{self.library.root / '_корзина'}», "
                                 f"оттуда её можно вернуть. Сам .blend-файл, если он лежит не в папке проекта, не трогаем."
                                 + ("\nРендеры и рефы рядом с ним тоже останутся на месте."
-                                   if project.files_base != project.folder else "")) \
+                                   if project.files_base != project.folder else "")
+                                + ("\nРендеры в твоей папке для рендеров тоже останутся на месте."
+                                   if project.final_path != project.layout_path("final") else "")) \
                 != QMessageBox.StandardButton.Yes:
             return
         self.project_page.project = None
@@ -944,7 +946,10 @@ class MainWindow(QMainWindow):
 
     def _apply_config(self):
         from . import storage as st
-        self.library.new_layout = self.config.data.get("layout", "storage")
+        d = self.config.data
+        self.library.new_layout = d.get("layout", "storage")
+        st.OUTSIDE = d.get("renders_folder", "") if d.get("renders_outside") else ""
+        st.OUTSIDE_SEEN = list(d.get("renders_seen") or [])
         from PySide6.QtCore import QStandardPaths as Q
         L = Q.StandardLocation
         places = [Q.writableLocation(x) for x in (L.DesktopLocation, L.DocumentsLocation, L.DownloadLocation,

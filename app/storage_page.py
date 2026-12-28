@@ -17,8 +17,8 @@ from . import blender
 from . import theme as T
 from .dialogs import BaseDialog, field
 from .imports import has_images, import_mime
-from .storage import (FINAL_DIR, FRAMES_DIR, TEST_DIR, QT_IMAGE_EXT, RENDER_EXT, VIDEO_EXT, read_json, safe_name,
-                      unique_path)
+from .storage import (FINAL_DIR, FRAMES_DIR, TEST_DIR, QT_IMAGE_EXT, RENDER_EXT, VIDEO_EXT, outside_dir, read_json,
+                      safe_name, unique_path)
 from .widgets import (C, ClickFrame, Cover, FlowLayout, btn, clear_layout, fmt_ago, fmt_size, ico, lbl,
                       load_pixmap, open_path, plural, styled)
 
@@ -322,6 +322,11 @@ class StoragePage(QWidget):
         link.clicked.connect(self._link_folder)
         head.addWidget(new_root)
         head.addWidget(link)
+        wipe = btn("Удалить все кадры", "delete")
+        wipe.setToolTip("Удалить из программы кадры анимаций всех проектов. Сначала покажу список.\n"
+                        "Видео, .blend и одиночные картинки останутся.")
+        wipe.clicked.connect(self.wipe_frames)
+        head.addWidget(wipe)
         v.addLayout(head)
 
         self.roots_box = QWidget()
@@ -398,12 +403,11 @@ class StoragePage(QWidget):
         self.reload()
 
     def _inside(self, kind, path):
-        """(проект, папка), если path лежит в рендерах внутри папки проекта, иначе None."""
-        attr = {"final": "final_path", "test": "test_path", "frames": "frames_path"}.get(kind)
-        for p in self.library._cache.values() if attr else ():
-            base = getattr(p, attr)
-            if p.in_project and (path == base or base in path.parents):
-                return p, base
+        """(проект, папка), если path лежит в рендерах проекта, но не в общем хранилище, иначе None."""
+        for p in self.library._cache.values() if kind in ("final", "test", "frames") else ():
+            for base in p.own_places(kind):
+                if path == base or base in path.parents:
+                    return p, base
         return None
 
     def open_root(self, root: dict):
@@ -791,6 +795,16 @@ class StoragePage(QWidget):
         self.reload()
         self.changed.emit()
 
+    def wipe_frames(self):
+        """Кнопка «Удалить все кадры»: список с галочками, потом удаление."""
+        from . import frames_clean
+        if frames_clean.run(self, self.library):
+            _stats_cache.clear()
+            if self.cwd is not None and not self.cwd.is_dir():
+                self.cwd = self.root["path"] if self.root else None
+            self.reload()
+            self.changed.emit()
+
     def delete_contents(self, folder: Path):
         files, size, frames = dir_stats(folder)
         if not files:
@@ -828,8 +842,8 @@ class StoragePage(QWidget):
             target_dir = self.library.storage_root / FINAL_DIR
         name = info.get("scene") or folder.name
         proj = self._project_of(folder)
-        if proj and proj.in_project:
-            temp = self._inside("frames", folder) is not None
+        if proj and (proj.in_project or outside_dir()):
+            temp = temp or self._inside("frames", folder) is not None
             target_dir = proj.renders_dir if temp else folder.parent
         if proj and name in ("Scene", folder.name):
             name = f"{proj.name} {time.strftime('%d.%m %H-%M')}" if name == "Scene" else name

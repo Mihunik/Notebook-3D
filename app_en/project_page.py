@@ -960,7 +960,7 @@ class ProjectPage(QWidget):
             files = self.project.render_files()
             frames = self.project.frame_files()
             tests = self.project.test_files()
-            return (len(files), max((f.stat().st_mtime for f in files), default=0), len(frames), max((f.stat().st_mtime for f in frames[-3:]), default=0), len(tests), tests[0].stat().st_mtime if tests else 0, self.project.renders_are_test())
+            return (len(files), files.newest, files.size, len(frames), frames.newest, len(tests), tests[0].stat().st_mtime if tests else 0, self.project.renders_are_test())
         except OSError:
             return None
 
@@ -1105,14 +1105,8 @@ class ProjectPage(QWidget):
         if not frames:
             self.frames_box.hide()
             return
-        size = 0
-        for f in frames:
-            try:
-                size += f.stat().st_size
-            except OSError:
-                pass
-        runs = len({f.parent for f in frames})
-        self.frames_text.setText(f"Temporary frames: {len(frames)} {plural(len(frames), 'frame', 'frames', 'frames')} · {fmt_size(size)}" + (f" · {runs} {plural(runs, 'render', 'renders', 'renders')}" if runs > 1 else '') + '  —  build a video and delete them to free up space')
+        runs = frames.folders
+        self.frames_text.setText(f"Temporary frames: {len(frames)} {plural(len(frames), 'frame', 'frames', 'frames')} · {fmt_size(frames.size)}" + (f" · {runs} {plural(runs, 'render', 'renders', 'renders')}" if runs > 1 else '') + '  —  build a video and delete them to free up space')
         self.frames_box.show()
 
     def _fill_tests(self):
@@ -1133,10 +1127,10 @@ class ProjectPage(QWidget):
             self.test_row.addWidget(lbl('"Just checking" renders will be here: while you work on textures, lighting and so on,\neverything you render in Blender lands here in stage folders, not in final renders.', C['dim'], 12))
             self.test_row.addStretch(1)
             return
-        root = p.test_path
+        roots = p.places('test')
         items, runs_seen = ([], set())
         for f in files:
-            depth = len(f.relative_to(root).parts)
+            depth = len(f.relative_to(next((r for r in roots if r in f.parents))).parts)
             if depth <= 2:
                 items.append(('file', f))
             elif f.parent not in runs_seen:
@@ -1147,7 +1141,7 @@ class ProjectPage(QWidget):
         shown = 0
         for kind, f in items:
             if kind == 'file':
-                stage = f.parent.name.replace('_', ' ') if f.parent != root else ''
+                stage = f.parent.name.replace('_', ' ') if f.parent not in roots else ''
                 c = Cover(136, 84, 4, 'video' if f.suffix.lower() in VIDEO_EXT else 'image')
                 if f.suffix.lower() in QT_IMAGE_EXT:
                     c.set_pixmap(load_pixmap(f, 300))
@@ -1218,13 +1212,7 @@ class ProjectPage(QWidget):
         clear_layout(self.renders_row)
         self._fill_frames()
         files = self.project.render_files()
-        size = 0
-        for f in files:
-            try:
-                size += f.stat().st_size
-            except OSError:
-                pass
-        self.renders_info.setText(f"{len(files)} {plural(len(files), 'file', 'files', 'files')} · {fmt_size(size)}" if files else '')
+        self.renders_info.setText(f"{len(files)} {plural(len(files), 'file', 'files', 'files')} · {fmt_size(files.size)}" if files else '')
         if not files:
             self.renders_row.addWidget(lbl('Final renders and videos will appear here. With the add-on, Blender saves F12 frames here automatically,\nand animation frames pile up in "Temporary frames" until you build a video.', C['dim'], 12))
             self.renders_row.addStretch(1)
