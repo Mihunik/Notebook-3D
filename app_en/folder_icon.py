@@ -5,6 +5,8 @@
 - папку проекта на рабочем столе, если она есть.
 Меняешь обложку — иконка меняется сама. Файл иконки лежит в папке проекта, скрытый.
 В project.json поле "folder_icon" запоминает, из чего иконка нарисована, чтобы не перерисовывать зря.
+Если иконку с папки стёрла другая программа, она возвращается сама. Картинку, которую человек поставил папке
+сам (Свойства → Настройка → Сменить значок), не трогаем, пока не поменяется обложка.
 """
 from __future__ import annotations
 import ctypes
@@ -12,6 +14,7 @@ import hashlib
 import os
 import struct
 import sys
+import time
 from pathlib import Path
 from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPainterPath, QPen
@@ -116,19 +119,47 @@ def apply(folder: Path, ico: Path, tip: str=''):
         return
     ini = folder / 'desktop.ini'
     text = f'[.ShellClassInfo]\r\nIconResource={ico},0\r\n' + (f'InfoTip={tip}\r\n' if tip else '')
+    a = ctypes.windll.kernel32.GetFileAttributesW(str(folder))
     try:
-        if ini.exists():
-            if ini.read_text(encoding='utf-16', errors='ignore').replace('\ufeff', '') == text:
-                return
-            _attrs(ini, 128)
-        ini.write_text(text, encoding='utf-16')
-        _attrs(ini, 2 | 4)
-        a = ctypes.windll.kernel32.GetFileAttributesW(str(folder))
+        same = ini.exists() and _read_ini(ini) == text
+        if same and a & 1:
+            return
+        if not same:
+            if ini.exists():
+                _attrs(ini, 128)
+            ini.write_text(text, encoding='utf-16', newline='')
+            _attrs(ini, 2 | 4)
         if a != -1:
             _attrs(folder, a | 1)
     except OSError:
         return
     refresh(folder)
+
+def _read_ini(ini: Path) -> str:
+    raw = ini.read_bytes()
+    return raw.decode('utf-16' if raw[:2] in (b'\xff\xfe', b'\xfe\xff') else 'mbcs', 'ignore')
+_checked: dict[str, tuple] = {}
+_repaired: dict[str, float] = {}
+REPAIR_SECONDS = 60
+
+def intact(folder: Path) -> bool:
+    """На папке всё ещё есть иконка: наша или та, что человек выбрал сам."""
+    try:
+        ini = folder / 'desktop.ini'
+        st = os.stat(ini)
+        mark = (st.st_mtime_ns, st.st_size, ctypes.windll.kernel32.GetFileAttributesW(str(folder)) & 5)
+    except OSError:
+        return False
+    hit = _checked.get(str(folder))
+    if hit is None or hit[0] != mark:
+        try:
+            lines = [x.strip().partition('=') for x in _read_ini(ini).splitlines()]
+        except OSError:
+            return True
+        icons = [v.strip().rpartition(',')[0] or v.strip() for k, _eq, v in lines if k.strip().lower() in ('iconresource', 'iconfile') and v.strip()]
+        named = bool(icons) and (not (PREFIX in icons[0] and (not os.path.exists(icons[0]))))
+        hit = _checked[str(folder)] = (mark, named and mark[2] != 0)
+    return hit[1]
 
 def refresh(folder: Path):
     """Сказать Проводнику, что у папки новая иконка."""
@@ -160,6 +191,10 @@ def sync(project, force=False) -> bool:
     key = f"{src_key}|{'|'.join((str(f) for f in folders))}" if src_key else f"app|{'|'.join((str(f) for f in folders))}"
     ico = icon_file(project)
     if not force and project.data.get(KEY) == key and (src_key is None or ico is not None):
+        lost = [f for f in folders if not intact(f) and time.monotonic() - _repaired.get(str(f), -1000000000.0) > REPAIR_SECONDS]
+        for f in lost:
+            _repaired[str(f)] = time.monotonic()
+            apply(f, ico or APP_ICO, f'Notebook 3D · {project.name}')
         return False
     tip = f'Notebook 3D · {project.name}'
     if src_key is None:

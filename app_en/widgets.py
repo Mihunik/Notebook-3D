@@ -5,8 +5,8 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from PySide6.QtCore import QObject, QPoint, QRect, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFont, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 from . import theme as T
@@ -70,10 +70,34 @@ def reveal_file(path) -> None:
     """Открыть папку и выделить в ней файл."""
     path = os.path.normpath(str(path))
     if sys.platform == 'win32' and os.path.exists(path):
-        import subprocess
-        subprocess.Popen(['explorer', '/select,', path])
+        import threading
+        threading.Thread(target=_select_in_explorer, args=(path,), daemon=True).start()
     else:
         open_path(os.path.dirname(path))
+
+def _select_in_explorer(path: str) -> bool:
+    """«explorer /select» путается в именах с запятой и не всегда выделяет файл, поэтому просим саму Windows."""
+    import ctypes
+    import subprocess
+    try:
+        shell, ole = (ctypes.windll.shell32, ctypes.windll.ole32)
+        ole.CoInitializeEx(None, 2)
+        shell.ILCreateFromPathW.argtypes = [ctypes.c_wchar_p]
+        shell.ILCreateFromPathW.restype = ctypes.c_void_p
+        shell.SHOpenFolderAndSelectItems.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_ulong]
+        shell.SHOpenFolderAndSelectItems.restype = ctypes.c_long
+        shell.ILFree.argtypes = [ctypes.c_void_p]
+        item = shell.ILCreateFromPathW(path)
+        try:
+            if item and shell.SHOpenFolderAndSelectItems(item, 0, None, 0) == 0:
+                return True
+        finally:
+            shell.ILFree(item)
+            ole.CoUninitialize()
+    except OSError:
+        pass
+    subprocess.Popen(f'explorer /select,"{path}"')
+    return False
 
 def lbl(text='', color=None, size=None, weight=None, wrap=False) -> QLabel:
     w = QLabel(text)
@@ -322,6 +346,7 @@ class Cover(QWidget):
         self.glyph = glyph
         self.pm: QPixmap | None = None
         self.caption = ''
+        self.play = False
 
     def set_pixmap(self, pm):
         self.pm = pm
@@ -340,6 +365,14 @@ class Cover(QWidget):
             r = QRectF(4, self.height() - 18, self.width() - 8, 16)
             p.fillRect(QRectF(0, self.height() - 19, self.width(), 19), QColor(0, 0, 0, 110))
             p.drawText(r, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.caption)
+        if self.play and self.pm is not None:
+            c = QPointF(self.width() / 2, self.height() / 2)
+            k = min(1.0, self.height() / 120)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(8, 16, 11, 170))
+            p.drawEllipse(c, 19 * k, 19 * k)
+            p.setBrush(QColor('#ffffff'))
+            p.drawPolygon(QPolygonF([c + QPointF(-5, -8) * k, c + QPointF(-5, 8) * k, c + QPointF(9, 0) * k]))
         p.end()
 
     def mouseReleaseEvent(self, e):
@@ -348,12 +381,14 @@ class Cover(QWidget):
 
 class RemovableCover(Cover):
     """Миниатюра с крестиком «удалить», который появляется при наведении.
-    С send=True внизу ещё кнопка «В Блендер»."""
+    С send=True внизу ещё кнопка «В Блендер». С always=True кнопка удаления видна всегда."""
     remove_requested = Signal()
     send_requested = Signal()
+    _removed_at = 0.0
 
-    def __init__(self, w: int, h: int, radius=8, glyph='image', parent=None, send=False):
+    def __init__(self, w: int, h: int, radius=8, glyph='image', parent=None, send=False, always=False):
         super().__init__(w, h, radius, glyph, parent)
+        self.always = always
         self.send_btn = None
         if send:
             self.send_btn = QPushButton(' To Blender', self)
@@ -372,8 +407,16 @@ class RemovableCover(Cover):
         self.del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.del_btn.setStyleSheet('QPushButton { background: rgba(10,18,13,200); border: none; border-radius: 13px; padding: 0; }QPushButton:hover { background: #b83a3a; }')
         self.del_btn.move(w - 30, 4)
-        self.del_btn.hide()
-        self.del_btn.clicked.connect(self.remove_requested)
+        self.del_btn.setVisible(always)
+        self.del_btn.clicked.connect(self._remove)
+
+    def _remove(self):
+        if self.always:
+            now = time.monotonic()
+            if now - RemovableCover._removed_at < 0.6:
+                return
+            RemovableCover._removed_at = now
+        self.remove_requested.emit()
 
     def enterEvent(self, e):
         self.del_btn.show()
@@ -382,7 +425,7 @@ class RemovableCover(Cover):
         super().enterEvent(e)
 
     def leaveEvent(self, e):
-        self.del_btn.hide()
+        self.del_btn.setVisible(self.always)
         if self.send_btn is not None:
             self.send_btn.hide()
         super().leaveEvent(e)

@@ -117,7 +117,7 @@ def _set_icon(folder: Path):
     try:
         if ini.exists():
             ctypes.windll.kernel32.SetFileAttributesW(str(ini), 128)
-        ini.write_text(f'[.ShellClassInfo]\r\nIconResource={ICO},0\r\nInfoTip=Notebook 3D project folder: the same files as in Storage\r\n', encoding='utf-16')
+        ini.write_text(f'[.ShellClassInfo]\r\nIconResource={ICO},0\r\nInfoTip=Notebook 3D project folder: the same files as in Storage\r\n', encoding='utf-16', newline='')
         ctypes.windll.kernel32.SetFileAttributesW(str(ini), 2 | 4)
         attrs = ctypes.windll.kernel32.GetFileAttributesW(str(folder))
         if attrs != -1:

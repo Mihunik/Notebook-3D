@@ -22,6 +22,7 @@ from .link_preview import LinkTextEdit, YouTubeCard, youtube_links
 from .imports import (apply_cover, copy_mime as _copy_mime, cover_from_clipboard, cover_from_mime, has_images,
                       import_mime, paste_into)
 from .storage import QT_IMAGE_EXT, STATUS_TITLES, VIDEO_EXT, unique_path
+from .videos import VideoStrip, show_frame, video_files
 from .widgets import (C, Bar, ClickFrame, Cover, FlowLayout, ProgressRing, RemovableCover, StartButton, btn, move_to_recycle_bin, chip, clear_layout, draw_cover,
                       fmt_duration, fmt_size, fmt_ts, ico, lbl, load_pixmap, open_path, plural, reveal_file,
                       project_cover, section_title, styled)
@@ -948,6 +949,11 @@ class ProjectPage(QWidget):
         self.renders_row, renders_scroll = self._strip(108)
         fl.addWidget(renders_scroll)
         v.addWidget(film)
+
+        # видео с компа: лежат где лежали, в проекте только ссылка
+        self.videos = VideoStrip()
+        self.videos.changed.connect(self._videos_changed)
+        v.addWidget(self.videos)
         v.addStretch(1)
 
     @staticmethod
@@ -984,6 +990,7 @@ class ProjectPage(QWidget):
         self._fill_notes()
         self._fill_activity()
         self._fill_photos()
+        self.videos.set_project(p)
         self.refresh_live(force=True)
 
     def refresh_live(self, force=False):
@@ -998,6 +1005,7 @@ class ProjectPage(QWidget):
             self.render_all()
             return
         self._data_ref = p.data
+        self.videos.tick()
         self.links_card.set_items(links.linked(p, self.all_projects()))
         self.ring.set_value(p.progress())
         has_blend = p.blend_exists()
@@ -1195,13 +1203,25 @@ class ProjectPage(QWidget):
         if not self.project.data.get("cover") and strip.kind == "photos":
             self.banner.set_pixmap(project_cover(self.project, 1200))
 
-    # перетащили картинки мимо лент: кладём в референсы
+    def _videos_changed(self, text):
+        if text:
+            self.project.log(text, "render")
+        self._commit(refresh_all=False)
+        self.videos.set_project(self.project)
+        self._fill_activity()
+
+    # перетащили мимо лент: картинки кладём в референсы, видео прилепляем
     def dragEnterEvent(self, e):
-        if self.project and has_images(e.mimeData()):
+        if self.project and (has_images(e.mimeData()) or video_files(e.mimeData())):
             e.acceptProposedAction()
 
     def dropEvent(self, e):
         e.acceptProposedAction()
+        films = video_files(e.mimeData())
+        if films:
+            self.videos.add(films)
+        if not has_images(e.mimeData()):
+            return
         QTimer.singleShot(0, lambda md=_copy_mime(e.mimeData()): self.refs_strip.drop_mime(md))
 
     def _fill_frames(self):
@@ -1251,7 +1271,8 @@ class ProjectPage(QWidget):
         for kind, f in items:
             if kind == "file":
                 stage = f.parent.name.replace("_", " ") if f.parent not in roots else ""
-                c = Cover(136, 84, 4, "video" if f.suffix.lower() in VIDEO_EXT else "image")
+                film = f.suffix.lower() in VIDEO_EXT
+                c = self._video_cover(136, 84, f) if film else Cover(136, 84, 4, "image")
                 if f.suffix.lower() in QT_IMAGE_EXT:
                     c.set_pixmap(load_pixmap(f, 300))
                 c.caption = stage[:16]
@@ -1318,6 +1339,24 @@ class ProjectPage(QWidget):
         self._sig = None
         self.refresh_live(force=True)
 
+    def _video_cover(self, w, h, path):
+        """Плитка ролика: кадр из видео и кнопка, которая одним кликом убирает файл в Корзину Windows."""
+        c = RemovableCover(w, h, 4, "video", always=True)
+        c.del_btn.setToolTip("Удалить видео (уйдёт в Корзину Windows)")
+        c.remove_requested.connect(lambda: self._delete_video(path))
+        show_frame(c, path)
+        return c
+
+    def _delete_video(self, path):
+        if path.exists() and not move_to_recycle_bin(path):
+            QMessageBox.warning(self, "Удалить", "Не получилось убрать видео в Корзину. Может, оно сейчас открыто в плеере.")
+            return
+        self.project.log(f"Видео удалено в Корзину: {path.name}", "render")
+        self._commit(refresh_all=False)
+        self._sig = None
+        self.refresh_live(force=True)
+        self._fill_activity()
+
     def _fill_renders(self):
         self._fill_tests()
         clear_layout(self.renders_row)
@@ -1331,7 +1370,8 @@ class ProjectPage(QWidget):
             return
         show = files if len(files) <= 14 else files[:: max(1, len(files) // 12)][:12] + [files[-1]]
         for f in show:
-            c = Cover(152, 94, 4, "video")
+            film = f.suffix.lower() in VIDEO_EXT
+            c = self._video_cover(152, 94, f) if film else Cover(152, 94, 4, "video")
             if f.suffix.lower() in QT_IMAGE_EXT:
                 c.set_pixmap(load_pixmap(f, 320))
             c.caption = _frame_caption(f)
@@ -1541,6 +1581,9 @@ class ProjectPage(QWidget):
         if path.suffix.lower() in QT_IMAGE_EXT:
             m.addAction("Сделать обложкой", lambda: self._set_cover(path))
         m.addAction("Показать в папке", lambda: open_path(path.parent))
+        if path.suffix.lower() in VIDEO_EXT:
+            m.addSeparator()
+            m.addAction(T.icon("delete", 14, C["danger"]), "Удалить (в Корзину)", lambda: self._delete_video(path))
         m.exec(w.mapToGlobal(w.rect().center()))
 
     def _set_cover(self, path):
@@ -1565,7 +1608,10 @@ class ProjectPage(QWidget):
     def _paste(self):
         if not self.project:
             return
-        if self.paste_target == "cover":
+        films = video_files(QApplication.clipboard().mimeData())
+        if films:  # скопировали видео в Проводнике
+            self.videos.add(films)
+        elif self.paste_target == "cover":
             self._cover_paste()
         else:
             self.paste_target.paste()

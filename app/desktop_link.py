@@ -143,7 +143,7 @@ def _set_icon(folder: Path):
         if ini.exists():
             ctypes.windll.kernel32.SetFileAttributesW(str(ini), 0x80)
         ini.write_text(f"[.ShellClassInfo]\r\nIconResource={ICO},0\r\nInfoTip=Папка проекта «Блокнот 3D»: "
-                       f"те же файлы, что в Хранилище\r\n", encoding="utf-16")
+                       f"те же файлы, что в Хранилище\r\n", encoding="utf-16", newline="")
         ctypes.windll.kernel32.SetFileAttributesW(str(ini), 0x2 | 0x4)  # скрытый + системный
         attrs = ctypes.windll.kernel32.GetFileAttributesW(str(folder))
         if attrs != -1:

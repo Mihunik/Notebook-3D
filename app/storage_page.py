@@ -19,6 +19,7 @@ from .dialogs import BaseDialog, field
 from .imports import has_images, import_mime
 from .storage import (FINAL_DIR, FRAMES_DIR, TEST_DIR, QT_IMAGE_EXT, RENDER_EXT, VIDEO_EXT, outside_dir, read_json,
                       safe_name, unique_path)
+from .videos import show_frame
 from .widgets import (C, ClickFrame, Cover, FlowLayout, btn, clear_layout, fmt_ago, fmt_size, ico, lbl,
                       load_pixmap, open_path, plural, styled)
 
@@ -67,18 +68,18 @@ def sequence_files(folder: Path) -> list[Path]:
         return []
 
 
-def first_image(folder: Path, depth=2) -> Path | None:
+def first_image(folder: Path, depth=2, ext=QT_IMAGE_EXT) -> Path | None:
     try:
         entries = sorted(folder.iterdir(), key=lambda p: p.name.lower())
     except OSError:
         return None
     for p in entries:
-        if p.is_file() and p.suffix.lower() in QT_IMAGE_EXT:
+        if p.is_file() and p.suffix.lower() in ext:
             return p
     if depth > 0:
         for p in entries:
             if p.is_dir():
-                img = first_image(p, depth - 1)
+                img = first_image(p, depth - 1, ext)
                 if img:
                     return img
     return None
@@ -187,7 +188,9 @@ class Tile(QFrame):
         v.setSpacing(5)
         self.cover = Cover(self.W - 16, 100, 7, glyph)
         self.cover.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        if thumb is not None:
+        if thumb is not None and thumb.suffix.lower() in VIDEO_EXT:
+            show_frame(self.cover, thumb, play=not is_dir)
+        elif thumb is not None:
             self.cover.set_pixmap(load_pixmap(thumb, 360))
         if badge:
             self.cover.caption = badge
@@ -609,7 +612,7 @@ class StoragePage(QWidget):
             tile.delete_requested.connect(lambda t: self.delete_path(t.path, frames=True))
         else:
             sub = f"{files} {plural(files, 'файл', 'файла', 'файлов')} · {fmt_size(size)}" if files else "пусто"
-            tile = Tile(d, True, title, sub, first_image(d), "folder")
+            tile = Tile(d, True, title, sub, first_image(d) or first_image(d, ext=VIDEO_EXT), "folder")
         tile.open_requested.connect(lambda t: self._goto(t.path))
         tile.menu_requested.connect(self._tile_menu)
         self.flow.addWidget(tile)
@@ -621,7 +624,7 @@ class StoragePage(QWidget):
             sub = f"{fmt_size(st.st_size)} · {fmt_ago(st.st_mtime)}"
         except OSError:
             sub = ""
-        thumb = f if ext in QT_IMAGE_EXT else None
+        thumb = f if ext in QT_IMAGE_EXT or ext in VIDEO_EXT else None
         glyph = "film" if ext in VIDEO_EXT else "image" if ext in RENDER_EXT else "file"
         badge = "видео" if ext in VIDEO_EXT else ext.lstrip(".").upper() if ext in (".exr", ".hdr") else ""
         tile = Tile(f, False, f.name, sub, thumb, glyph, badge)
