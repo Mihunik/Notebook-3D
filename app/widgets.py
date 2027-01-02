@@ -154,17 +154,19 @@ class StartButton(QPushButton):
             from PySide6.QtWidgets import QGraphicsDropShadowEffect
             glow = QGraphicsDropShadowEffect(self)
             glow.setOffset(0, 0)
-            glow.setColor(QColor(78, 224, 142, 170))
-            glow.setBlurRadius(18)
+            glow.setColor(QColor(78, 224, 142, 90))
+            # Размер свечения постоянный, меняется только яркость: от смены радиуса Qt заново считает границы
+            # кнопки, и при масштабе экрана 125–175% текст дрожит на доли пикселя.
+            glow.setBlurRadius(28)
             self.setGraphicsEffect(glow)
             self._anim = QVariantAnimation(self)
-            self._anim.setStartValue(10.0)
-            self._anim.setKeyValueAt(0.5, 34.0)
-            self._anim.setEndValue(10.0)
+            self._anim.setStartValue(90)
+            self._anim.setKeyValueAt(0.5, 220)
+            self._anim.setEndValue(90)
             self._anim.setDuration(2600)
             self._anim.setEasingCurve(QEasingCurve.Type.InOutSine)
             self._anim.setLoopCount(-1)
-            self._anim.valueChanged.connect(lambda v: glow.setBlurRadius(v))
+            self._anim.valueChanged.connect(lambda v: glow.setColor(QColor(78, 224, 142, v)))
 
     def showEvent(self, e):
         if hasattr(self, "_anim"):
